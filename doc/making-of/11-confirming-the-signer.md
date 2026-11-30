@@ -35,7 +35,8 @@ the signer without asking. Its commit message gave three reasons:
 >   unverified project that looked exactly like a verified one.
 
 The third one is a bug report, not an opinion. #59 checked `System.console() == null`; with no
-terminal it printed a note, pinned nothing, and exited 0. In a CI log that looks the same as success.
+terminal it printed a note, pinned nothing, and exited 0. To whoever reads the result afterwards,
+that looks the same as success.
 
 So the request for [#63](https://github.com/sunix/diderot/issues/63), *"when adding and updating a
 skill, the user should confirm the signature"*, could not just revert #61. It needed a different
@@ -54,13 +55,19 @@ The rule went into #63 before any code was written, as a table. It is a single s
 | `update` | signed, but pins nobody | not checked | offers to pin |
 
 The answer to #61's third point is the row it doesn't show: **with no terminal, a confirmation
-that is required becomes a refusal, never a skip.** The refusal prints the signer and says how to
-proceed. `--yes` is how a script says it has read the identity. An agent that runs a bare `add`
-gets a failing command it can act on, instead of a green one that quietly verified nothing.
+that is required becomes a refusal, never a skip.**
+
+It helps to be precise about who that is. Adding a skill to a project is a human decision; a CI
+job has no business doing it. The case without a terminal is a person who asked a coding agent to
+add the skill. The person is there; they are just not at the prompt, because the agent's shell has
+no terminal. A silent pin there means the identity is never shown to anyone. A refusal sends it
+back up to the person: the error prints the signer and says how to proceed, the agent relays it,
+and once the person has said yes, the agent reruns the command with `--yes`. The flag carries a
+yes that a person gave, just not at the prompt.
 
 That makes three points, and the branch has one commit per point.
 
-## `add` asks, and refuses where nobody can answer
+## `add` asks first, and without a terminal it refuses
 
 *Commit `ece8693` — feat(add): show who signed a skill, and ask before trusting them. Files:
 [`Confirm.java`](../../src/main/java/org/sunix/diderot/core/Confirm.java),
