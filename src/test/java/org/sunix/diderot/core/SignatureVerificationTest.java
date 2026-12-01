@@ -169,8 +169,9 @@ class SignatureVerificationTest {
         Files.writeString(project.resolve("diderot.yaml"),
                 manifestYaml(repository, PUBLISHER, ISSUER));
 
+        // install re-checks, and never asks: changing who is trusted is update's job.
         IOException refusal = assertThrows(IOException.class,
-                () -> workspace(project, new StringWriter()).install(null));
+                () -> workspace(project, new StringWriter()).confirmingWith(neverAsked()).install(null));
         assertTrue(refusal.getMessage().contains("not by the expected signer"), refusal.getMessage());
     }
 
@@ -259,7 +260,7 @@ class SignatureVerificationTest {
     }
 
     @Test
-    void updateOffersToPinASignedSkillThatPinsNobody() throws Exception {
+    void updateOffersToPinASignedSkillWithNoPinnedSigner() throws Exception {
         String repository = publishSigned("update-offer");
         Path project = project("update-offer-consumer", repository, null, null);
         List<String> asked = new ArrayList<>();
@@ -318,6 +319,27 @@ class SignatureVerificationTest {
         assertTrue(declined.getMessage().contains("not by the expected signer"), declined.getMessage());
         assertTrue(headless.getMessage().contains("--yes"), headless.getMessage());
         assertEquals(manifest, Files.readString(project.resolve("diderot.yaml")));
+        assertFalse(Files.exists(project.resolve("diderot.lock")), "nothing was written");
+    }
+
+    @Test
+    void aSignatureCopiedFromOtherBytesIsRefusedWithoutAQuestion() throws Exception {
+        // A genuine staging signature, but over a different SKILL.md: what somebody gets by copying
+        // a real bundle onto content they changed. Its certificate names a real identity.
+        Path otherBytes = tmp.resolve("other-bytes");
+        Files.createDirectories(otherBytes);
+        Files.writeString(otherBytes.resolve("SKILL.md"), "---\nname: making-of\n---\nSomething else.\n");
+        String copied = signing.signDigest(ContentDigest.sha256Of(otherBytes));
+        String repository = registryHostPort + "/skills/copied-signature";
+        new OrasClient(tmp.resolve("cache-copied")).push(skillDirectory("copied-signature"), repository + ":v1", copied);
+        Path project = project("copied-signature-consumer", repository, PUBLISHER, ISSUER);
+        StringWriter output = new StringWriter();
+
+        IOException refusal = assertThrows(IOException.class,
+                () -> workspace(project, output).confirmingWith(neverAsked()).update());
+
+        assertTrue(refusal.getMessage().contains("not by the expected signer"), refusal.getMessage());
+        assertFalse(output.toString().contains("signed by"), "never shown as a signer to trust: " + output);
         assertFalse(Files.exists(project.resolve("diderot.lock")), "nothing was written");
     }
 
