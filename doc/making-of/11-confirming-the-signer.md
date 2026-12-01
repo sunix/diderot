@@ -1,15 +1,15 @@
 # Asking before trusting a signer
 
 *Part eleven of [diderot's making-of](../../MAKING-OF.md): `add` and `update` show who signed a
-skill and ask before trusting them. The question had already shipped once and been taken out; this
-part puts it back and answers the reason it was removed.*
+skill and ask before trusting them. Asking had already shipped once and been taken out; this part
+puts it back and answers the reason it was removed.*
 
 > [Part ten](10-the-first-real-signature.md) ended with a real signed skill on ghcr and a list of
 > what was still owed, starting with `add` discovering an identity instead of somebody pasting one.
-> That was built straight afterwards, twice, and the second version removed the question the first
-> one asked. This part starts there.
+> That was built straight afterwards, twice, and the second version stopped asking. This part
+> starts there.
 
-## A question that shipped, then went away
+## Asking shipped once, then was taken out
 
 Parts [six](06-add-and-remove.md) and [seven](07-signing-foundations.md) both drew the same screen
 long before any of it existed. `add` resolves the skill, so it has the signature in hand. It shows
@@ -23,8 +23,8 @@ $ diderot add oci://ghcr.io/sunix/skills/making-of
 ```
 
 [PR #59](https://github.com/sunix/diderot/pull/59) built exactly that. Later that day
-[PR #61](https://github.com/sunix/diderot/pull/61) took the question out again and made `add` pin
-the signer without asking. Its commit message gave three reasons:
+[PR #61](https://github.com/sunix/diderot/pull/61) removed the asking and made `add` pin the signer
+silently. Its commit message gave three reasons:
 
 > - nothing asks before writing the resolved digest into diderot.lock, and pinning a signer is the
 >   same act - recording what was true at declaration time so a later change is visible;
@@ -52,7 +52,7 @@ The rule went into #63 before any code was written, as a table. It is a single s
 | `add` | skill is signed | pinned silently (#61) | shows the signer and asks; no adds nothing |
 | `update` | pinned signer still signs it | `signer ok` | unchanged, no question |
 | `update` | **somebody else** signs it | refused; fix `diderot.yaml` by hand | shows both, asks; yes re-pins |
-| `update` | signed, but pins nobody | not checked | offers to pin |
+| `update` | signed, but no signer pinned | not checked | offers to pin |
 
 The answer to #61's third point is the row it doesn't show: **with no terminal, a confirmation
 that is required becomes a refusal, never a skip.**
@@ -286,6 +286,67 @@ try {
 It is still a subclass of `IOException`, so `install` didn't change. `install` never asks: it
 re-checks a lockfile that a teammate produced, and the place to change trust is `update`.
 
+### Proof that a copied signature is never offered
+
+*Commit `991c861` — test: a signature copied from other bytes is refused without a question. File:
+[`SignatureVerificationTest.java`](../../src/test/java/org/sunix/diderot/core/SignatureVerificationTest.java).*
+
+Two lines of that extract make claims of their own: `if (found == null) throw mismatch` says a
+signature that doesn't cover these bytes is refused as before and never shown as a signer to
+trust, and `install` is said never to ask. Reviewing this part, I asked what proved them. Nothing
+did, so both got a test.
+
+The attack is a genuine signature moved onto other content. Its certificate names a real identity,
+so reading the certificate alone would show that identity and ask about it. The test signs a
+different `SKILL.md` for real, against sigstore staging, and pushes that bundle with the skill:
+
+```java
+@Test
+void aSignatureCopiedFromOtherBytesIsRefusedWithoutAQuestion() throws Exception {
+    Path otherBytes = tmp.resolve("other-bytes");
+    Files.createDirectories(otherBytes);
+    Files.writeString(otherBytes.resolve("SKILL.md"), "---\nname: making-of\n---\nSomething else.\n");
+    String copied = signing.signDigest(ContentDigest.sha256Of(otherBytes));
+    String repository = registryHostPort + "/skills/copied-signature";
+    new OrasClient(tmp.resolve("cache-copied")).push(skillDirectory("copied-signature"), repository + ":v1", copied);
+    Path project = project("copied-signature-consumer", repository, PUBLISHER, ISSUER);
+    StringWriter output = new StringWriter();
+
+    IOException refusal = assertThrows(IOException.class,
+            () -> workspace(project, output).confirmingWith(neverAsked()).update());
+
+    assertTrue(refusal.getMessage().contains("not by the expected signer"), refusal.getMessage());
+    assertFalse(output.toString().contains("signed by"), "never shown as a signer to trust: " + output);
+    assertFalse(Files.exists(project.resolve("diderot.lock")), "nothing was written");
+}
+```
+
+`neverAsked()` is a confirmer that fails the test if it is called at all. There is no older commit
+to run this against, because the guard was there from the first version of `trustSigner`. So the
+red run breaks it on purpose, swapping `selfConsistentSigner(mismatch.bundle, content)` for
+`Signing.identityOf(mismatch.bundle)`, which only reads the certificate:
+
+```console
+[ERROR] SignatureVerificationTest.aSignatureCopiedFromOtherBytesIsRefusedWithoutAQuestion -- <<< FAILURE!
+org.opentest4j.AssertionFailedError: Unexpected exception type thrown, expected: <java.io.IOException> but was: <java.lang.AssertionError>
+Caused by: java.lang.AssertionError: asked when nothing needed confirming:   Trust the new signer for making-of?
+```
+
+That is the attack working: the copied signature reached the question. With the check put back:
+
+```console
+$ ./mvnw test -Dtest='SignatureVerificationTest#aSignatureCopied*+installReChecks*+updateOffersToPin*'
+[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 60.78 s -- in org.sunix.diderot.core.SignatureVerificationTest
+[INFO] BUILD SUCCESS
+```
+
+For `install`, the existing `installReChecksInsteadOfTrustingTheLock` already pinned a different
+signer and expected a refusal. It now installs with `confirmingWith(neverAsked())` too. Before, an
+`install` that asked would still have passed: in the test JVM, `Confirm.console()` finds no
+terminal, and the refusal that follows still says "not by the expected signer". Like
+`updateDoesNotAskAboutASignerAlreadyPinned` below, this one has no red run. It guards behaviour that
+was already right.
+
 ### Writing the pin last
 
 Now `update` in the same file. A manifest can hold several skills, and the third one can refuse
@@ -382,7 +443,7 @@ the red run as well. That is expected: it checks that the old behaviour survives
 fails the test if it is ever called), not the new one. Its green says nothing about this feature.
 It is there to catch the day a refactor starts asking about every signer on every update.
 
-## Offering a pin to a skill that pins nobody
+## Offering a pin to a skill with no pinned signer
 
 *Commit `6f57bba` — feat(update): offer to pin a signed skill that pins nobody yet. Files:
 [`Workspace.java`](../../src/main/java/org/sunix/diderot/core/Workspace.java) (`UnpinnedSigner`,
@@ -434,11 +495,52 @@ exit=0
 
 ### Proof
 
-Again the tests came first and ran against the previous commit:
+Again the tests came first and ran against the previous commit. They need a project with no signer
+pinned, which is the job of two helpers at the bottom of the test class. `project` creates the
+directory and writes the manifest; `manifestYaml` builds it, adding a `signer:` block only when it
+is given an identity:
+
+```java
+private Path project(String name, String repository, String identity, String issuer) throws Exception {
+    Path project = tmp.resolve(name);
+    Files.createDirectories(project);
+    Files.writeString(project.resolve("diderot.yaml"), manifestYaml(repository, identity, issuer));
+    return project;
+}
+```
+
+So `project("update-offer-consumer", repository, null, null)` writes this, where `repository` is
+the `registry:2` container the class started and `publishSigned` pushed to:
+
+```yaml
+skills:
+  - name: making-of
+    source: oci://127.0.0.1:32774/skills/update-offer
+    version: v1
+targets: [claude]
+```
+
+The test answers yes, then compares the whole file with `manifestYaml(repository, IDENTITY,
+ISSUER)`, which is the same text with the pin in it:
+
+```yaml
+skills:
+  - name: making-of
+    source: oci://127.0.0.1:32774/skills/update-offer
+    version: v1
+    signer:
+      identity: untrusted-sa@sigstore-conformance.iam.gserviceaccount.com
+      issuer: https://accounts.google.com
+targets: [claude]
+```
+
+That identity is who sigstore's published conformance token authenticates as, which is who signed
+the skill in `publishSigned`. Comparing the whole file, not just looking for a `signer:` line, is
+what shows `targets: [claude]` and every other line survived the edit.
 
 ```java
 @Test
-void updateOffersToPinASignedSkillThatPinsNobody() throws Exception {
+void updateOffersToPinASignedSkillWithNoPinnedSigner() throws Exception {
     String repository = publishSigned("update-offer");
     Path project = project("update-offer-consumer", repository, null, null);
     List<String> asked = new ArrayList<>();
@@ -461,7 +563,9 @@ org.opentest4j.AssertionFailedError: expected: <[  Pin this signer for making-of
 [ERROR] Tests run: 2, Failures: 2, Errors: 0, Skipped: 0
 ```
 
-`but was: <[]>` is the bug in one value: before, the question was never asked. The second failure
+The run predates a rename: the test was then called `updateOffersToPinASignedSkillThatPinsNobody`,
+and "pins nobody" became "no pinned signer" everywhere in commit `005e351`. `but was: <[]>` is the
+bug in one value: before, the question was never asked. The second failure
 needs a caveat. That test asserts two things: the manifest and lock are left unpinned, and the
 output names `update --yes`. Only the second assertion failed. The first was already true, because
 leaving the file alone is what the old code always did. So the red run proves the note is new, not
@@ -478,26 +582,82 @@ fifteen signature tests against a real registry and sigstore staging, none skipp
 
 ## Following one `add` through the code
 
-From the top, for anyone opening this for the first time. `AddCommand.call` builds a `Workspace`,
-gives it a `Confirm` (`console()`, or `alwaysYes()` under `--yes`) and calls
-`resolve(skill, REQUIRE)`. `Workspace.resolve` dispatches on the source. A git skill never reaches
-any of this: git sources have no signatures. An OCI skill goes to `lockOciSkill`, which pulls the
-content into the cache, computes the tree digest, and hands content and digest to `trustSigner`.
+From the top, for anyone opening this for the first time, in the order the calls happen.
 
-`trustSigner` is the policy. It reads `skill.signer` (what the manifest pins), uses
-`oci.fetchSignature` (the registry boundary) for the bundle, `selfConsistentSigner` and then
-`Signing.verifySignature` (the sigstore boundary, part nine's single call) to establish who really
-signed these bytes, and `confirm.ask` (the human boundary) to decide. Its one side effect is
-setting `skill.signer` on yes. It writes no files. Writing belongs to the callers: `AddCommand`
-writes the new entry with `ManifestEditor.add`, and `update` writes re-pins with
-`ManifestEditor.pinSigner`, after everything has resolved.
+**1. `AddCommand.call` chooses who answers, and the policy.** It builds a `Workspace`, gives it a
+`Confirm`, and resolves the one skill it is adding. It has written nothing yet:
+
+```java
+Workspace workspace = new Workspace(root, new GitCli(GitCli.defaultCacheRoot()),
+        new OrasClient(OrasClient.defaultCacheRoot()), out)
+        .confirmingWith(yesOption ? Confirm.alwaysYes() : Confirm.console());
+
+LockedSkill locked = workspace.resolve(skill,
+        noPinSigner ? UnpinnedSigner.IGNORE : UnpinnedSigner.REQUIRE);
+```
+
+**2. `Workspace.resolve` dispatches on the source.** Git sources have no signatures, so a git
+skill never reaches anything below:
+
+```java
+LockedSkill locked = switch (ref.kind()) {
+    case GIT -> lockGitSkill(skill, ref);
+    case OCI -> lockOciSkill(skill, ref, unpinned);
+};
+```
+
+**3. `lockOciSkill` pulls, then hands the bytes over.** The content is pulled into the cache and
+hashed before any signer is considered, so whatever happens next is about these exact bytes:
+
+```java
+Path content = oci.cachedPull(ref.url(), digest);
+// …
+locked.digest = "tree:" + GitTreeHasher.treeSha(content);
+locked.signer = trustSigner(skill, unpinned, ref.url(), digest, content);
+```
+
+**4. `trustSigner` decides.** Its body is the extract in point one. It reads `skill.signer` (what
+the manifest pins) and gets the bundle from `oci.fetchSignature`, the registry boundary. Then it
+works out who really signed these bytes, and calls `confirm.ask`, the human boundary. Working out
+the signer is `selfConsistentSigner`. It reads the identity from the certificate, then makes part
+nine's single sigstore call with that same identity:
+
+```java
+Signer found = Signing.identityOf(bundle);
+if (found == null || found.identity == null || found.issuer == null) {
+    return null;
+}
+try {
+    signing.verifySignature(ContentDigest.sha256Of(content), bundle, found.identity, found.issuer);
+    return found;
+} catch (IOException | RuntimeException e) {
+    return null;
+}
+```
+
+`trustSigner`'s one side effect is `skill.signer = found` on yes. It writes no files.
+
+**5. The caller writes.** Back in `AddCommand.call`, the entry goes into `diderot.yaml` with the
+signer that was confirmed, and only then the lock:
+
+```java
+editor.add(skillName, source, skill.version, skill.signer);
+// …
+Files.writeString(manifestPath, text);
+out.printf("added %-20s %s (%s%s)%n", skillName, source, skill.version,
+        skill.signer == null ? "" : ", signer pinned");
+workspace.putLockEntry(locked);
+```
+
+`update` follows the same split, with `ManifestEditor.pinSigner` in place of `add`, called once
+every skill has resolved (the `newPins` extract in point two).
 
 The tests follow the same split. `ManifestEditorTest` is pure text in and text out.
 `SignatureVerificationTest` drives `Workspace` directly against a real registry and real staging
 signatures, swapping only the human for a lambda through `confirmingWith`. `AddRemoveTest` covers
 what is left in the command: the spelling of its flags, including `-y`.
 
-## The claim that was half right
+## Telling a terminal from a pipe
 
 `Confirm.console()` doesn't stop at `System.console() != null`. It also calls
 `Console.isTerminal()`, looked up reflectively because diderot compiles for Java 21 and the method
@@ -505,8 +665,11 @@ only exists from 22. The first version of the javadoc gave the reason as fact: *
 `System.console()` returns a console even with stdin redirected."* The commit message said the
 same.
 
-Before repeating that here as a finding, it got checked. A four-line probe printed what
-`System.console()` returned, run with stdin piped:
+That sentence came from Claude's memory, not from a run: it knew JDK 22 had changed what
+`System.console()` returns, and wrote that into the javadoc while writing the code. It came up
+again while drafting this part. A sentence in the making-of needs something other than its writer
+to back it up, so before it was repeated here, a four-line probe printed what `System.console()`
+returned with stdin piped:
 
 ```console
 openjdk version "21.0.4"   →  System.console() = null
@@ -515,10 +678,24 @@ openjdk version "25.0.2"   →  System.console() = null
 ```
 
 (JDK 23 ran in an `eclipse-temurin:23-jdk` container, since only 21 and 25 were installed. The 21
-probe leaves out `isTerminal()`, which doesn't compile there.) So the claim was half right. On 22 to 24 a pipe really does get a console object, and #59's null check
+probe leaves out `isTerminal()`, which doesn't compile there.) So the claim was only half right. On 22 to 24 a pipe really does get a console object, and #59's null check
 would have printed its question into a pipe and read the empty reply as "no". On 25 the null check
-is enough again. The `isTerminal()` call stays because diderot also runs on whatever JVM JBang
-finds, and nothing stops that from being 22, 23 or 24. The javadoc and the commit message now say "22 to 24", with the versions
+is enough again.
+
+When I asked, reviewing this part, how that had been worked out, the probe answered *what* but not
+*why*. Two more runs answered why. Which `Console` `System.console()` returns is chosen by the
+`jdk.console` property, and forcing it the other way on each JDK swaps the result:
+
+```console
+openjdk version "23.0.2"  -Djdk.console=java.base        →  System.console() = null
+openjdk version "25.0.2"  -Djdk.console=jdk.internal.le  →  System.console() = non-null, isTerminal() = false
+```
+
+So the difference is the default provider. On 23 it is the JLine-based one in `jdk.internal.le`,
+which hands out a console whether or not there is a terminal. On 25 it is the built-in one in
+`java.base` again, which doesn't. The `isTerminal()` call stays because diderot also runs on
+whatever JVM JBang finds, and nothing stops that from being 22, 23 or 24, or a 25 started with
+`-Djdk.console=jdk.internal.le`. The javadoc and the commit message now say "22 to 24", with the versions
 it was checked on.
 
 The native binaries never take that branch at all: they are built on JDK 21, where `isTerminal()`
