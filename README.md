@@ -109,7 +109,7 @@ trusted yet.**
 - `add` of a signed skill asks. Answering no adds nothing.
 - `update` asks when a pinned skill is now signed by somebody else. Yes re-pins it; no refuses as
   before.
-- `update` offers to pin a signed skill that pins nobody yet (one declared with `--no-pin-signer`,
+- `update` offers to pin a signed skill with no pinned signer yet (one declared with `--no-pin-signer`,
   or before 0.5.0).
 - A signer that is already pinned is verified without a question. An unsigned skill is never asked
   about.

@@ -406,7 +406,7 @@ public class Workspace {
     }
 
     /**
-     * As above, deciding what happens when the skill is signed but pins nobody yet. `add` passes
+     * As above, deciding what happens when the skill is signed but has no pinned signer yet. `add` passes
      * {@link UnpinnedSigner#REQUIRE}: the signer is confirmed here, and set on {@code skill}.
      */
     public LockedSkill resolve(ManifestSkill skill, UnpinnedSigner unpinned) throws IOException {
