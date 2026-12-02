@@ -140,12 +140,12 @@ they differ in one thing: who supplies the identity being checked.
 - **`verifyAndGetPinnedSigner`** is part nine's check, unchanged in what it decides. Part nine
   called it `enforcePinnedSigner`, and argued for that verb: *enforce* makes a decision, *verify*
   examines evidence. Reading this part, I couldn't tell from that name what it returns or what it
-  does, so it was renamed (commit `a3cf451`) to say both: it verifies, and hands back the signer. It is given the
-  signer `diderot.yaml` pins. It fetches the signature bundle from the artifact's OCI manifest, and
-  refuses if there is none. Then it hashes the directory that was just pulled and asks sigstore
-  whether the bundle signs that hash **as the pinned identity, from the pinned issuer**. If it does,
-  it returns the signer, which goes into the lock. If not, it refuses, naming the expected and the
-  found identities. Nothing in it ever asks a question.
+  does, so it was renamed (commit `a3cf451`) to say both: it verifies, and hands back the signer. It
+  is given the signer `diderot.yaml` pins. It fetches the signature bundle from the artifact's OCI
+  manifest, and refuses if there is none. Then it hashes the directory that was just pulled and asks
+  sigstore whether the bundle signs that hash **as the pinned identity, from the pinned issuer**. If
+  it does, it returns the signer, which goes into the lock. If not, it refuses, naming the expected
+  and the found identities. Nothing in it ever asks a question.
 - **`selfConsistentSigner`** is new. It is for a bundle nobody has pinned yet, so there is no
   expected identity to check against. It reads the identity out of the bundle's own certificate,
   then makes the same sigstore call with **that** identity. If the call passes, the identity is
