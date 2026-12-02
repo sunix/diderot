@@ -134,29 +134,54 @@ tests add their own lambdas, which is how they ask questions with no terminal in
 
 ### Where the question is asked
 
-Now `Workspace.java`, at `trustSigner`. This is the whole of point one, trimmed:
+Now `Workspace.java`, at `trustSigner`. It calls two helpers that do the actual checking, and
+they differ in one thing: who supplies the identity being checked.
+
+- **`enforcePinnedSigner`** is part nine's check, unchanged in what it decides. It is given the
+  signer `diderot.yaml` pins. It fetches the signature bundle from the artifact's OCI manifest, and
+  refuses if there is none. Then it hashes the directory that was just pulled and asks sigstore
+  whether the bundle signs that hash **as the pinned identity, from the pinned issuer**. If it does,
+  it returns the signer, which goes into the lock. If not, it refuses, naming the expected and the
+  found identities. Nothing in it ever asks a question.
+- **`selfConsistentSigner`** is new. It is for a bundle nobody has pinned yet, so there is no
+  expected identity to check against. It reads the identity out of the bundle's own certificate,
+  then makes the same sigstore call with **that** identity. If the call passes, the identity is
+  shown to a person. If it fails, the method returns null, which means "don't offer this".
+
+So the first asks "is this signed by who we trust?", and the second asks "is this really signed by
+who it claims?". This is the whole of point one, trimmed, with comments where the code doesn't say
+it:
 
 ```java
+// Already pinned: the signer was confirmed when the pin was written, so verify, never ask.
+// enforcePinnedSigner returns the signer for the lock, or throws if the bundle is missing or
+// doesn't sign these bytes as the pinned identity.
 if (skill.signer != null) {
     return enforcePinnedSigner(skill.name, skill.signer, repository, digest, content);
 }
+// add --no-pin-signer: the skill is declared without a signer, so don't even look.
 if (unpinned == UnpinnedSigner.IGNORE) {
     return null;
 }
+// The bundle travels inside the artifact's OCI manifest; an unsigned skill has none.
 String bundle = oci.fetchSignature(repository, digest).orElse(null);
 if (bundle == null) {
     return null;                                     // unsigned: nothing to ask about
 }
+// Who the certificate claims, kept only if the bundle verifies as that identity over `content`,
+// the bytes just pulled. null means a bundle that signs something else: never shown to a person.
 Signer found = selfConsistentSigner(bundle, content);
 if (found == null) {
     throw new IOException(problem + " Nothing was written.");
 }
-printSigner(found);
+printSigner(found);                                  // "signed by …" and "issuer …"
+// Three answers: yes, no, or empty when there is no terminal to ask on (see Confirm above).
 Optional<Boolean> answer = confirm.ask("  Trust this signer for " + skill.name + "?");
 if (answer.orElse(false)) {
-    skill.signer = found;
+    skill.signer = found;                            // the only side effect; AddCommand writes it
     return found;
 }
+// No and "nobody to ask" both refuse, but only the second points at --yes.
 throw new IOException(answer.isEmpty() ? /* --yes, --no-pin-signer */ : /* not trusted */);
 ```
 
@@ -164,10 +189,10 @@ A pinned signer goes straight to part nine's check: it was confirmed when it was
 is asked. An unsigned skill returns before anything is printed. Most of the ecosystem is unsigned,
 and a line about that on every `add` is a line people learn to skip.
 
-The line worth stopping on is `selfConsistentSigner`. Before anybody is asked to trust an
-identity, the signature has to verify **against that same identity, over the bytes just pulled**.
-`Signing.identityOf` only reads the certificate. Without this check the prompt could be showing a
-name copied into a bundle that signs something else. It also replaced `add`'s second resolution,
+The line worth stopping on is `selfConsistentSigner`. `Signing.identityOf` only reads the
+certificate, and a certificate can be copied. Without the verification that follows it, the prompt
+could show a real name from a bundle that signs something else. The test for exactly that case is
+in point two. It also replaced `add`'s second resolution,
 the one #59 added just to verify the pin it had written. The verification now happens before the
 question, which is the more useful place for it.
 
