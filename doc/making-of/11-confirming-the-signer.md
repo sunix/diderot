@@ -225,16 +225,30 @@ separately. The no-terminal one is the claim this whole part rests on:
 void addWithNoTerminalRefusesAndSaysHowToProceed() throws Exception {
     String repository = publishSigned("add-headless");
     Manifest.ManifestSkill skill = unpinnedSkill(repository);
+    StringWriter output = new StringWriter();
 
     IOException refusal = assertThrows(IOException.class,
-            () -> workspace(tmp.resolve("add-headless-consumer"), new StringWriter())
+            () -> workspace(tmp.resolve("add-headless-consumer"), output)
                     .confirmingWith(Confirm.nobody())
                     .resolve(skill, Workspace.UnpinnedSigner.REQUIRE));
 
-    assertTrue(refusal.getMessage().contains("--yes"), refusal.getMessage());
-    assertTrue(refusal.getMessage().contains("--no-pin-signer"), refusal.getMessage());
+    // The identity is printed first: the refusal tells the reader to look at it.
+    assertTrue(output.toString().contains("signed by   " + IDENTITY), output.toString());
+    assertEquals("Skill 'making-of' is signed, and there is no terminal to confirm the signer on."
+            + " Read the identity above, then pass --yes to trust it, or --no-pin-signer to"
+            + " declare the skill without a signer. Nothing was written.", refusal.getMessage());
 }
 ```
+
+`Confirm.nobody()` stands in for an agent's shell: the question can't be asked. The test checks the
+two things a person reading that refusal needs. The identity is on screen before the error,
+because the error says "read the identity above". And the message is the exact one from the first
+console run in this section. It names both ways forward and says nothing was written.
+
+The first version of this test only checked that `--yes` and `--no-pin-signer` appeared somewhere
+in the message. That passes, but you couldn't tell from it what the message actually says.
+Reviewing this part, I asked what the expected message was, and commit `2e4390b` made the test
+say it.
 
 `publishSigned` is the same fixture as part nine: a `registry:2` container, and a real signature
 from sigstore's staging instance. The identity the test expects is the one Fulcio actually put in
