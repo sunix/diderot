@@ -196,7 +196,7 @@ public class Workspace {
             try {
                 return verifyAndGetPinnedSigner(skill.name, skill.signer, repository, digest, content);
             } catch (SignerMismatch mismatch) {
-                Signer found = selfConsistentSigner(mismatch.bundle, content);
+                Signer found = verifyAndGetClaimedSigner(mismatch.bundle, content);
                 if (found == null) {
                     throw mismatch;
                 }
@@ -222,7 +222,7 @@ public class Workspace {
             // Most of the ecosystem is unsigned; a line about it on every resolution is noise.
             return null;
         }
-        Signer found = selfConsistentSigner(bundle, content);
+        Signer found = verifyAndGetClaimedSigner(bundle, content);
         if (found == null) {
             String problem = "Skill '" + skill.name + "': " + repository + "@" + digest
                     + " carries a signature that does not verify against its own content.";
@@ -255,8 +255,13 @@ public class Workspace {
         return null;
     }
 
-    /** Who signed {@code bundle}, only when that signature really covers {@code content}; else null. */
-    private Signer selfConsistentSigner(String bundle, Path content) {
+    /**
+     * The signer {@code bundle} claims, read from its own certificate, returned only once the
+     * signature is verified as that identity over {@code content}. The pinned counterpart,
+     * {@link #verifyAndGetPinnedSigner}, throws on a failed check; this returns null instead,
+     * because here a failure means "nothing to offer", not "refuse": the caller decides.
+     */
+    private Signer verifyAndGetClaimedSigner(String bundle, Path content) {
         Signer found = Signing.identityOf(bundle);
         if (found == null || found.identity == null || found.issuer == null) {
             return null;
