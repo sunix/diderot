@@ -137,7 +137,10 @@ tests add their own lambdas, which is how they ask questions with no terminal in
 Now `Workspace.java`, at `trustSigner`. It calls two helpers that do the actual checking, and
 they differ in one thing: who supplies the identity being checked.
 
-- **`enforcePinnedSigner`** is part nine's check, unchanged in what it decides. It is given the
+- **`verifyAndGetPinnedSigner`** is part nine's check, unchanged in what it decides. Part nine
+  called it `enforcePinnedSigner`, and argued for that verb: *enforce* makes a decision, *verify*
+  examines evidence. Reading this part, I couldn't tell from that name what it returns or what it
+  does, so it was renamed (commit `a3cf451`) to say both: it verifies, and hands back the signer. It is given the
   signer `diderot.yaml` pins. It fetches the signature bundle from the artifact's OCI manifest, and
   refuses if there is none. Then it hashes the directory that was just pulled and asks sigstore
   whether the bundle signs that hash **as the pinned identity, from the pinned issuer**. If it does,
@@ -154,10 +157,10 @@ it:
 
 ```java
 // Already pinned: the signer was confirmed when the pin was written, so verify, never ask.
-// enforcePinnedSigner returns the signer for the lock, or throws if the bundle is missing or
+// verifyAndGetPinnedSigner returns the signer for the lock, or throws if the bundle is missing or
 // doesn't sign these bytes as the pinned identity.
 if (skill.signer != null) {
-    return enforcePinnedSigner(skill.name, skill.signer, repository, digest, content);
+    return verifyAndGetPinnedSigner(skill.name, skill.signer, repository, digest, content);
 }
 // add --no-pin-signer: the skill is declared without a signer, so don't even look.
 if (unpinned == UnpinnedSigner.IGNORE) {
@@ -286,14 +289,14 @@ workflow and a stranger's workflow look completely different side by side.
 
 ### Getting the bundle out of the refusal
 
-`enforcePinnedSigner` is part nine's code and still the only place a pin is checked. The mismatch
+`verifyAndGetPinnedSigner` is part nine's code and still the only place a pin is checked. The mismatch
 used to be a plain `IOException`, which carried the message but dropped the bundle that produced
 it. It is now `SignerMismatch`, an `IOException` that keeps the bundle, so `trustSigner` can ask
 about exactly what was refused:
 
 ```java
 try {
-    return enforcePinnedSigner(skill.name, skill.signer, repository, digest, content);
+    return verifyAndGetPinnedSigner(skill.name, skill.signer, repository, digest, content);
 } catch (SignerMismatch mismatch) {
     Signer found = selfConsistentSigner(mismatch.bundle, content);
     if (found == null) {
