@@ -146,10 +146,13 @@ they differ in one thing: who supplies the identity being checked.
   sigstore whether the bundle signs that hash **as the pinned identity, from the pinned issuer**. If
   it does, it returns the signer, which goes into the lock. If not, it refuses, naming the expected
   and the found identities. Nothing in it ever asks a question.
-- **`selfConsistentSigner`** is new. It is for a bundle nobody has pinned yet, so there is no
-  expected identity to check against. It reads the identity out of the bundle's own certificate,
-  then makes the same sigstore call with **that** identity. If the call passes, the identity is
-  shown to a person. If it fails, the method returns null, which means "don't offer this".
+- **`verifyAndGetClaimedSigner`** is new. It is for a bundle nobody has pinned yet, so there is no
+  expected identity to check against. It reads the identity the bundle claims out of its own
+  certificate, then makes the same sigstore call with **that** identity. If the call passes, the
+  identity is shown to a person. If it fails, the method returns null, which means "don't offer
+  this". Its counterpart throws instead, because a pin that fails is a refusal, while here the
+  caller decides what a failure means. It was first called `selfConsistentSigner`, and renamed in
+  commit `217ef08` so the pair differs by exactly one word: *pinned* or *claimed*.
 
 So the first asks "is this signed by who we trust?", and the second asks "is this really signed by
 who it claims?". This is the whole of point one, trimmed, with comments where the code doesn't say
@@ -173,7 +176,7 @@ if (bundle == null) {
 }
 // Who the certificate claims, kept only if the bundle verifies as that identity over `content`,
 // the bytes just pulled. null means a bundle that signs something else: never shown to a person.
-Signer found = selfConsistentSigner(bundle, content);
+Signer found = verifyAndGetClaimedSigner(bundle, content);
 if (found == null) {
     throw new IOException(problem + " Nothing was written.");
 }
@@ -192,7 +195,7 @@ A pinned signer goes straight to part nine's check: it was confirmed when it was
 is asked. An unsigned skill returns before anything is printed. Most of the ecosystem is unsigned,
 and a line about that on every `add` is a line people learn to skip.
 
-The line worth stopping on is `selfConsistentSigner`. `Signing.identityOf` only reads the
+The line worth stopping on is `verifyAndGetClaimedSigner`. `Signing.identityOf` only reads the
 certificate, and a certificate can be copied. Without the verification that follows it, the prompt
 could show a real name from a bundle that signs something else. The test for exactly that case is
 in point two. It also replaced `add`'s second resolution,
@@ -298,7 +301,7 @@ about exactly what was refused:
 try {
     return verifyAndGetPinnedSigner(skill.name, skill.signer, repository, digest, content);
 } catch (SignerMismatch mismatch) {
-    Signer found = selfConsistentSigner(mismatch.bundle, content);
+    Signer found = verifyAndGetClaimedSigner(mismatch.bundle, content);
     if (found == null) {
         throw mismatch;
     }
@@ -351,7 +354,7 @@ void aSignatureCopiedFromOtherBytesIsRefusedWithoutAQuestion() throws Exception 
 
 `neverAsked()` is a confirmer that fails the test if it is called at all. There is no older commit
 to run this against, because the guard was there from the first version of `trustSigner`. So the
-red run breaks it on purpose, swapping `selfConsistentSigner(mismatch.bundle, content)` for
+red run breaks it on purpose, swapping `verifyAndGetClaimedSigner(mismatch.bundle, content)` for
 `Signing.identityOf(mismatch.bundle)`, which only reads the certificate:
 
 ```console
@@ -647,7 +650,7 @@ locked.signer = trustSigner(skill, unpinned, ref.url(), digest, content);
 **4. `trustSigner` decides.** Its body is the extract in point one. It reads `skill.signer` (what
 the manifest pins) and gets the bundle from `oci.fetchSignature`, the registry boundary. Then it
 works out who really signed these bytes, and calls `confirm.ask`, the human boundary. Working out
-the signer is `selfConsistentSigner`. It reads the identity from the certificate, then makes part
+the signer is `verifyAndGetClaimedSigner`. It reads the identity from the certificate, then makes part
 nine's single sigstore call with that same identity:
 
 ```java
