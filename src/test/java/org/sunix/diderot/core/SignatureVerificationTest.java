@@ -226,14 +226,18 @@ class SignatureVerificationTest {
     void addWithNoTerminalRefusesAndSaysHowToProceed() throws Exception {
         String repository = publishSigned("add-headless");
         Manifest.ManifestSkill skill = unpinnedSkill(repository);
+        StringWriter output = new StringWriter();
 
         IOException refusal = assertThrows(IOException.class,
-                () -> workspace(tmp.resolve("add-headless-consumer"), new StringWriter())
+                () -> workspace(tmp.resolve("add-headless-consumer"), output)
                         .confirmingWith(Confirm.nobody())
                         .resolve(skill, Workspace.UnpinnedSigner.REQUIRE));
 
-        assertTrue(refusal.getMessage().contains("--yes"), refusal.getMessage());
-        assertTrue(refusal.getMessage().contains("--no-pin-signer"), refusal.getMessage());
+        // The identity is printed first: the refusal tells the reader to look at it.
+        assertTrue(output.toString().contains("signed by   " + IDENTITY), output.toString());
+        assertEquals("Skill 'making-of' is signed, and there is no terminal to confirm the signer on."
+                + " Read the identity above, then pass --yes to trust it, or --no-pin-signer to"
+                + " declare the skill without a signer. Nothing was written.", refusal.getMessage());
     }
 
     @Test
