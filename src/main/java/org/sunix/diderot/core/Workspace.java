@@ -115,7 +115,7 @@ public class Workspace {
             // trusting that whoever wrote the lock ran it. The pull is cached, so asking for the
             // content here costs nothing the loop below was not going to pay anyway.
             if (ref.kind() == SourceRef.Kind.OCI) {
-                enforcePinnedSigner(skill.name, pinnedSigner(manifest, skill.name), ref.url(), skill.resolved,
+                verifyAndGetPinnedSigner(skill.name, pinnedSigner(manifest, skill.name), ref.url(), skill.resolved,
                         oci.cachedPull(ref.url(), skill.resolved));
             }
             for (TargetLayout target : targets) {
@@ -194,7 +194,7 @@ public class Workspace {
             Path content) throws IOException {
         if (skill.signer != null) {
             try {
-                return enforcePinnedSigner(skill.name, skill.signer, repository, digest, content);
+                return verifyAndGetPinnedSigner(skill.name, skill.signer, repository, digest, content);
             } catch (SignerMismatch mismatch) {
                 Signer found = selfConsistentSigner(mismatch.bundle, content);
                 if (found == null) {
@@ -312,7 +312,7 @@ public class Workspace {
      * the signature covers the skill's bytes, so the check binds to what is about to be installed
      * and not to a document the registry served.
      */
-    private Signer enforcePinnedSigner(String name, Signer expected, String repository, String digest, Path content)
+    private Signer verifyAndGetPinnedSigner(String name, Signer expected, String repository, String digest, Path content)
             throws IOException {
         // Nothing pinned: resolve the skill exactly as it was resolved before signing existed.
         if (expected == null) {
