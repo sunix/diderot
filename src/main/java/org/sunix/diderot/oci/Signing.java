@@ -81,7 +81,7 @@ public class Signing {
      * statement than "this was signed by the workflow this project trusts".
      *
      * <p>Both identity arguments are required. Deciding what to do when this throws belongs to the
-     * caller; {@code Workspace.enforcePinnedSigner} is the one that has that opinion.
+     * caller; {@code Workspace.verifyAndGetPinnedSigner} is the one that has that opinion.
      *
      * @param expectedIdentity the certificate's subject alternative name, e.g. a workflow ref
      * @param expectedIssuer the OIDC issuer that minted the identity token, e.g.
