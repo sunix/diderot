@@ -453,6 +453,51 @@ assertEquals("""
 The input there had `signer:` *before* `version:`. Hand-written manifests come in any key order,
 and the block moving to the end of the entry is the one visible edit.
 
+The promise from the start of this section, a refusal leaves both files as they were, had no test
+when this part was first drafted. It got one in commit `3a07df0`. The manifest has two skills.
+The first is pinned to `PUBLISHER` but now signed by the test identity, so `update` asks, and the
+test answers yes. The second pins a signer but carries no signature, so it refuses after that yes:
+
+```java
+@Test
+void aRefusalLaterInTheManifestLeavesAnEarlierConfirmedPinUnwritten() throws Exception {
+    String changed = publishSigned("pin-then-refuse-changed");
+    String unsigned = publishUnsigned("pin-then-refuse-unsigned");
+    // … diderot.yaml: making-of pinned to PUBLISHER, other pinned to IDENTITY …
+    List<String> asked = new ArrayList<>();
+
+    IOException refusal = assertThrows(IOException.class,
+            () -> workspace(project, new StringWriter()).confirmingWith(answering(true, asked)).update());
+
+    assertEquals(List.of("  Trust the new signer for making-of?"), asked, "the yes was given");
+    assertTrue(refusal.getMessage().contains("carries no signature"), refusal.getMessage());
+    assertEquals(manifest, Files.readString(project.resolve("diderot.yaml")),
+            "the confirmed pin is not written when the run as a whole refuses");
+    assertFalse(Files.exists(project.resolve("diderot.lock")), "nothing was written");
+}
+```
+
+The first assertion matters as much as the others. Without it, the test would pass just as well if
+the yes had never been given, and then there would be nothing to leave unwritten. For the red run,
+the code was changed to do the obvious thing instead, writing each pin into `diderot.yaml` as soon
+as it is confirmed. The test caught it, and the diff between expected and actual is the first skill's
+signer, rewritten under an error that says nothing was written:
+
+```diff
+     signer:
+-      identity: https://github.com/sunix/ai-skills/.github/workflows/push-skill-to-oci.yml@refs/heads/main
++      identity: untrusted-sa@sigstore-conformance.iam.gserviceaccount.com
+       issuer: https://accounts.google.com
+```
+
+With the pins collected and written last, as above, the whole class passes:
+
+```console
+$ ./mvnw test -Dtest='SignatureVerificationTest'
+[INFO] Tests run: 17, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 164.3 s -- in org.sunix.diderot.core.SignatureVerificationTest
+[INFO] BUILD SUCCESS
+```
+
 ### Proof
 
 These tests were written first and run against the previous commit, where `confirmingWith` already
