@@ -135,7 +135,8 @@ public String described() {
 }
 ```
 
-The test grew a fourth case for it: a skill at `latest` whose `version.txt` says `1.1.0`.
+The test's fixture changed for it: the drifted skill is now at `latest`, and its `version.txt` says
+`1.1.0`.
 
 ```console
 $ ./mvnw test -Dtest=StatusCommandTest
