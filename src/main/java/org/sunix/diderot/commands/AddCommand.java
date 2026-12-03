@@ -59,7 +59,8 @@ public class AddCommand implements Callable<Integer> {
 
     @Option(names = { "-y", "--yes" },
             description = "Trust the signer that is printed without being asked. Without a terminal "
-                    + "(agents, CI), adding a signed skill needs this or --no-pin-signer.")
+                    + "(a coding agent's shell, for instance), adding a signed skill needs this or "
+                    + "--no-pin-signer; pass it once a person has read the identity.")
     boolean yesOption;
 
     @Option(names = "--no-pin-signer",
