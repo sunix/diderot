@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.7.0](https://github.com/sunix/diderot/compare/v0.6.0...v0.7.0) (2026-12-03)
+
+
+### Features
+
+* **show:** what a declared skill is, offline, and what is newer with --remote ([9c359a0](https://github.com/sunix/diderot/commit/9c359a0924e057f1d5427baee1e6079c2b00504b))
+* **status:** say which version of each skill is installed, and --json ([34d9674](https://github.com/sunix/diderot/commit/34d9674cb0a1a88f68a699ed2d4ebe2199b61d31))
+
+
+### Documentation
+
+* **making-of:** part thirteen, the fixture changed rather than grew ([33723f9](https://github.com/sunix/diderot/commit/33723f9586458c611098eef7f2895415dc0044e5))
+* **making-of:** part thirteen, which version is installed and what it is ([d36e188](https://github.com/sunix/diderot/commit/d36e1881ad2caf5e0d4df8fe187eba1b99e5a3a1))
+* status shows the installed version, and show tells what a skill is ([78603c1](https://github.com/sunix/diderot/commit/78603c11b16a5ebfade4846e6e8d94a89ae5fead))
+
 ## [0.6.0](https://github.com/sunix/diderot/compare/v0.5.0...v0.6.0) (2026-12-03)
 
 
