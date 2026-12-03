@@ -89,3 +89,9 @@ chapter so each stays a readable size. Updated on request as the work progresses
     company firewall turned it into a list, where each skill gives a signed registry source, a git
     source, or both, and `--git` is never taken without asking. Helm 4 checked: still no search on
     OCI.
+13. [Which version is installed, and what it is](doc/making-of/13-what-is-installed.md) — `status`
+    names the version of each skill in `update`'s words, with `--json` for agents, and
+    `diderot show` tells what a skill is, offline: declared and resolved, signer, description and
+    its own release notes; `--remote` shows what is newer. `latest` turned out to name no release,
+    so the `version.txt` inside the artifact does; and `show --remote` found an ai-skills release
+    nobody had published.
