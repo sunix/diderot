@@ -69,6 +69,22 @@ public class GitCli {
         }
     }
 
+    /** Every file in the tree at {@code commit}, as paths relative to the repository root. */
+    public List<String> listFiles(Path repo, String commit) throws IOException {
+        List<String> files = new ArrayList<>();
+        for (String name : run(repo, "git", "ls-tree", "-r", "--name-only", "-z", commit).split("\0")) {
+            if (!name.isEmpty()) {
+                files.add(name);
+            }
+        }
+        return files;
+    }
+
+    /** The content of the file {@code path} at {@code commit}, read as UTF-8. */
+    public String readFile(Path repo, String commit, String path) throws IOException {
+        return run(repo, "git", "show", commit + ":" + path);
+    }
+
     /** Extracts the directory {@code path} at {@code commit} into {@code dest} (created if needed). */
     public void extract(Path repo, String commit, String path, Path dest) throws IOException {
         List<String> cmd = new ArrayList<>(List.of("git", "archive", "--format=tar"));

@@ -26,6 +26,13 @@ public final class Yaml {
         return MAPPER.readValue(Files.readAllBytes(file), type);
     }
 
+    /** A YAML mapping read from text, such as a SKILL.md frontmatter; empty for anything else. */
+    @SuppressWarnings("unchecked")
+    public static java.util.Map<String, Object> readMap(String text) throws IOException {
+        Object value = MAPPER.readValue(text, Object.class);
+        return value instanceof java.util.Map<?, ?> map ? (java.util.Map<String, Object>) map : java.util.Map.of();
+    }
+
     public static void write(Path file, Object value) throws IOException {
         MAPPER.writerWithDefaultPrettyPrinter().writeValue(file.toFile(), value);
     }
