@@ -394,9 +394,20 @@ was already right.
 
 ### Writing the pin last
 
-Now `update` in the same file. A manifest can hold several skills, and the third one can refuse
-after the first was re-pinned. So the confirmed pins are collected and written only once every
-skill has resolved:
+A yes in `trustSigner` only changes `skill.signer` in memory. On its own, that solves nothing. The
+lock would record the new signer, but `diderot.yaml` would still pin the old one, and `install`
+checks against `diderot.yaml`. So the very next `install` would refuse the skill the person had
+just accepted, and the next `update` would ask the same question again. A confirmed pin has to
+reach the manifest.
+
+It also has to arrive at the right moment. A manifest can hold several skills, and the third one
+can refuse after the first was re-pinned. Writing each pin as soon as it is confirmed would leave
+`diderot.yaml` edited and `diderot.lock` not, two files that disagree, under an error that says
+"Nothing was written." That message is what part nine promised: a refusal leaves the project as it
+was.
+
+So the goal here is to save the person's yes, and to keep that promise. Now `update` in the same
+file. The confirmed pins are collected, and written only once every skill has resolved:
 
 ```java
 Map<String, Signer> newPins = new LinkedHashMap<>();
