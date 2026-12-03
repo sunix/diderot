@@ -580,6 +580,56 @@ public class Workspace {
         return (int) statuses.stream().filter(s -> !s.ok()).count();
     }
 
+    /** The entry {@code name} has in diderot.yaml, or null when it has none. */
+    public ManifestSkill declared(String name) throws IOException {
+        return readManifest().skills.stream().filter(s -> name.equals(s.name)).findFirst().orElse(null);
+    }
+
+    /**
+     * What the source offers now, for {@code show --remote}: the newest version and the
+     * {@code CHANGELOG.md} it carries, if any.
+     *
+     * @param reference  the newest version, in {@link SkillStatus#reference()}'s words
+     * @param releases   for a registry, its semver tags, newest first; empty for git
+     * @param changelog  the newest version's CHANGELOG.md, or null when it has none
+     */
+    public record Latest(String reference, List<String> releases, String changelog) {
+    }
+
+    /**
+     * Asks the source, which is the one part of {@code show} that needs a network. For a registry,
+     * the newest semver tag (or {@code latest} when there are none) is pulled into the cache to read
+     * its changelog; for git, the declared branch is fetched. Neither touches the lock or the
+     * installed copy.
+     */
+    public Latest latest(LockedSkill locked, String declaredVersion) throws IOException {
+        SourceRef ref = SourceRef.parse(locked.source);
+        if (ref.kind() == SourceRef.Kind.GIT) {
+            Path repo = git.ensureFresh(ref.url());
+            String version = declaredVersion == null || declaredVersion.isBlank() ? "HEAD" : declaredVersion;
+            String commit = git.resolveCommit(repo, version);
+            String file = ref.path().isEmpty() ? "CHANGELOG.md" : ref.path() + "/CHANGELOG.md";
+            String changelog = git.blobExists(repo, commit, file) ? git.readFile(repo, commit, file) : null;
+            return new Latest(ref.url() + (ref.path().isEmpty() ? "" : "#" + ref.path()) + "@" + shortSha(commit),
+                    List.of(), changelog);
+        }
+        List<String> releases;
+        String digest;
+        String newest;
+        try {
+            releases = VersionConstraint.semverTags(oci.listTags(ref.url()));
+            newest = releases.isEmpty() ? "latest" : releases.get(0);
+            digest = oci.resolveDigest(ref.url() + ":" + newest);
+        } catch (RuntimeException e) {
+            throw new RegistryFailure("Skill '" + locked.name + "': cannot ask " + ref.url()
+                    + " what it publishes (" + e.getMessage() + ").", e);
+        }
+        Path content = oci.cachedPull(ref.url(), digest);
+        Path file = content.resolve("CHANGELOG.md");
+        return new Latest(ref.url() + ":" + newest, releases,
+                Files.isRegularFile(file) ? Files.readString(file) : null);
+    }
+
     private Manifest readManifest() throws IOException {
         if (!Files.isRegularFile(manifestPath())) {
             throw new IOException("No diderot.yaml found in " + root + ".");
