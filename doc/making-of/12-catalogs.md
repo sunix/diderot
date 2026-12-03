@@ -2,8 +2,9 @@
 
 *Part twelve of [diderot's making-of](../../MAKING-OF.md): catalogs. `diderot search` finds a
 skill by what it does, and `diderot add making-of` declares it without anybody typing a registry
-URL. A catalog turned out to need nothing more than the `SKILL.md` files a skill repository already
-has.*
+URL. The first version read a catalog's `SKILL.md` files and needed no index. Two questions about
+companies (skills from elsewhere, a registry behind a firewall) turned it into a list after all,
+where each skill gives a registry source, a git source, or both.*
 
 > [Part eleven](11-confirming-the-signer.md) ended on what was still missing: every example started
 > from `oci://ghcr.io/sunix/skills/making-of`, typed in full. That is
@@ -43,7 +44,9 @@ about how to ship it.
 `ghcr.io/sunix/skills/<directory name>`, signed, and a registry source is the one that carries a
 signature. Either diderot's own config knows that prefix, or the catalog says it in a small file
 at its root. I picked the file, `diderot-catalog.yaml`. A catalog then describes itself, and
-`diderot catalog add acme <url>` works without the person adding it knowing where acme publishes.
+`diderot catalog add acme <url>` works without the person adding it knowing where acme publishes. That
+file outlived the rest of this decision but not its content: [a catalog is a list](#a-catalog-is-a-list-and-the-skills-can-live-anywhere)
+replaced the one-line prefix.
 
 **How fresh is a catalog?** Clone on first use, then `git fetch` on every `search` and every
 `add <name>`. That is what `update` already does for git sources. A daily cache would be faster
@@ -286,9 +289,227 @@ skill found by name goes through the same `resolve(skill, REQUIRE)` as one typed
 project directory was still empty after the first run, and after the second, `diderot.yaml` held
 the source and the pinned signer.
 
-The real ai-skills gets its descriptor in its own PR, the same one line plus a comment. Until
-that merges, the default catalog still works, and `add` declares `git+…#skills/…` sources, which
-carry no signature.
+That run used a scratch clone with a one-line descriptor. The real ai-skills was to get the same
+line in its own PR, [ai-skills#48](https://github.com/sunix/ai-skills/pull/48), and it never
+merged in that form.
+
+## Two questions about companies
+
+With the PRs open, I asked whether I could add skills from somewhere else to the sunix catalog.
+Claude's answer was no, not as built: `read` lists the `SKILL.md` files of the catalog's own
+repository, so a skill that lives in another repository has no way in. The options were copying it
+into ai-skills, where my workflow would sign it and diderot would then show *my* identity for
+somebody else's work, or making each user add the other repository as a second catalog. Neither
+lets a catalog *recommend* a skill it doesn't host. Claude proposed a `skills:` list in the
+descriptor for those.
+
+Then the question I actually had in mind: in a company, skills often have to come through
+Artifactory. Claude's answer separated two things. Which skill goes in `diderot.yaml` is the
+project's business. Which host it is fetched from belongs to the machine, as with Maven's
+`mirrorOf` or podman's `registries.conf`, and signing is what makes that safe. The bundle travels
+in the manifest annotation, the lock pins the digest, and the manifest pins the signer, so a proxy
+that served anything else would fail verification. Artifactory can be a transport you don't have to
+trust. That mirror configuration isn't built here (it is in [what this leaves open](#what-this-leaves-open)).
+The answer also had a weak side: Artifactory doesn't proxy `git clone`, so a catalog that is a git
+repository full of `SKILL.md` files is the part that would *not* go through it.
+
+Put together, a catalog that lists external skills is mostly a list already. I said so: *ok, so the
+catalog would just be a yaml with a list of oci images and/or git.* Claude agreed and named the
+precedent, Helm's `index.yaml`, and its cost: names and descriptions copied from `SKILL.md` can
+drift, so ai-skills should generate the file and check it in CI rather than have it written by
+hand.
+
+Claude also said Helm dropped the index when charts moved to OCI, and that `helm search` doesn't
+work on OCI registries. I asked whether that was still true of Helm 4. Checked against the 4.3.1
+documentation, it is. `helm search` has two subcommands, `repo`, which reads "the metadata stored
+on the system" (cached `index.yaml` files), and `hub`, which queries Artifact Hub. Neither
+`helm search` nor `helm repo add` appears among the commands documented to take `oci://`. A
+registry can list the tags of a repository you already know, not the repositories it holds. The
+index has to live outside the registry, and Helm hasn't replaced it.
+
+My last requirement shaped the format: *a skill should say whether it supports oci or git, or both
+if it has both. By default take oci, because of the signature, but if that doesn't work (firewall?)
+we can switch to git.*
+
+## A catalog is a list, and the skills can live anywhere
+
+*Commit `7e46ecf` — feat(catalog): a catalog is a list of skills, each with an oci and/or git
+source. Files: [`Catalogs.java`](../../src/main/java/org/sunix/diderot/core/Catalogs.java) (`read`,
+`parse`, `Skill.source`), [`CatalogsTest.java`](../../src/test/java/org/sunix/diderot/core/CatalogsTest.java),
+[`SearchCommandTest.java`](../../src/test/java/org/sunix/diderot/commands/SearchCommandTest.java),
+[`SkillRepo.java`](../../src/test/java/org/sunix/diderot/testutil/SkillRepo.java) (`catalog`).*
+
+A catalog is now one file, `diderot-catalog.yaml`, in a git repository:
+
+```yaml
+skills:
+  - name: making-of
+    description: Keep a making-of journal.
+    oci: oci://ghcr.io/sunix/skills/making-of
+    git: git+https://github.com/sunix/ai-skills#skills/documentation/making-of
+  - name: lint
+    git: git+https://github.com/someone-else/tools#lint
+```
+
+`read` shrank to finding that file and handing it to `parse`. The `ls-tree` scan, the frontmatter
+reader and the directory-name rule are gone, and so is `GitCli.listFiles`. Where `add` used to get
+a single `source`, a `Skill` now carries both, and the default is one line:
+
+```java
+public record Skill(String catalog, String name, String description, String oci, String git) {
+    public String source() {
+        return oci != null ? oci : git;
+    }
+}
+```
+
+`parse` checks every entry and refuses the whole file over one bad entry, naming it. A catalog is
+written for other people, and an entry skipped quietly would just be a skill nobody can find, while
+its author never hears about it. `CatalogsTest.oneBadEntryRefusesTheFileAndNamesTheEntry` goes
+through the five ways an entry can be wrong, the last of them being the first version's own
+descriptor:
+
+```java
+assertEquals("diderot-catalog.yaml, skill 'a': git+https://example.com/a is not a registry source (oci://…).",
+        refusal("""
+                skills:
+                  - name: a
+                    oci: git+https://example.com/a
+                """));
+// …
+assertEquals("diderot-catalog.yaml has no `skills:` list.", refusal("oci: ghcr.io/acme/skills\n"));
+```
+
+The red run is the new `SearchCommandTest` fixture, a catalog repository holding only the list and
+no `SKILL.md` at all, run against the scanning `Catalogs` of the commit before:
+
+```console
+$ ./mvnw test -Dtest=SearchCommandTest        # with the previous Catalogs.java
+[ERROR] Tests run: 4, Failures: 3, Errors: 0, Skipped: 0 -- in org.sunix.diderot.commands.SearchCommandTest
+[ERROR]   SearchCommandTest.aTermMatchesTheDescriptionAndTheResultNamesItsCatalog:64 expected: <acme/making-of  Keep a first-person making-of journal of how a project is built.
+[ERROR]   SearchCommandTest.aCatalogThatCannotBeReadIsReportedAndTheOthersAreStillSearched:95 expected: <acme/making-of  Keep a first-person making-of journal of how a project is built.
+[ERROR]   SearchCommandTest.noTermListsEverySkillOneLineEach:72 sorted by name whatever the file's order, and the long description cut to a 100-column line ==> expected: <acme/making-of       Keep a first-person making-of journal of how a project is built.
+[INFO] BUILD FAILURE
+
+$ ./mvnw test -Dtest='CatalogsTest,SearchCommandTest,AddFromCatalogTest,CatalogCommandTest'
+[INFO] Tests run: 17, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+```
+
+The fourth search test still passed in the red run, and rightly: it searches for `kubernetes` and
+expects nothing, which is also what a catalog read as empty gives.
+
+## `--git`, and why it never switches by itself
+
+*Commit `2135fc3` — feat(add): --git takes a catalog's git source when the registry is out of
+reach. Files: [`AddCommand.java`](../../src/main/java/org/sunix/diderot/commands/AddCommand.java)
+(`gitOption`, `chooseSource`, the hint in `call`),
+[`Workspace.java`](../../src/main/java/org/sunix/diderot/core/Workspace.java) (`RegistryFailure`),
+[`AddFromCatalogTest.java`](../../src/test/java/org/sunix/diderot/commands/AddFromCatalogTest.java).*
+
+"If that doesn't work, we can switch to git" could be read two ways, and Claude chose the explicit
+one. `add` doesn't fall back on its own. A registry that doesn't answer may be a firewall, or it
+may be somebody keeping the signed source out of reach so that the unsigned one gets used. diderot
+can't tell those apart, and the person running the command often can. So `add` fails, says what
+the alternative is, and `--git` takes it:
+
+```java
+String hint = e instanceof Workspace.RegistryFailure && listed != null && !gitOption
+        && listed.git() != null
+        ? "\nIf the registry is out of reach (a firewall, for instance), the catalog also gives"
+                + " a git source, which carries no signature: `diderot add " + listed.qualifiedName()
+                + " --git`."
+        : "";
+```
+
+`RegistryFailure` is the reason for the `Workspace` change. It is thrown only where the registry
+fails to answer, when resolving a tag or listing tags. A refused signature is a plain `IOException`,
+so the hint can never suggest switching transport to get around a signer.
+
+The test points the registry source at `localhost:1`, a port that refuses connections:
+
+```java
+@Test
+void anUnreachableRegistryIsReportedWithTheGitSourceToFallBackOn() throws Exception {
+    assertEquals(1, add("acme/lint"));
+
+    assertEquals(true, out.toString().startsWith("found acme/lint            oci://localhost:1/acme/skills/lint\n"),
+            "with both sources, the registry one is tried: " + out);
+    // … the registry's own error first, then:
+    assertEquals(true, err.toString().endsWith("""
+
+            If the registry is out of reach (a firewall, for instance), the catalog also gives a git \
+            source, which carries no signature: `diderot add acme/lint --git`.
+            """), err.toString());
+    assertFalse(Files.exists(project.resolve("diderot.yaml")), "nothing was written, and nothing switched by itself");
+}
+```
+
+No older commit has the hint, so the red run is a deliberate mutation: the `instanceof` test
+replaced by `false`, then put back.
+
+```console
+$ ./mvnw test -Dtest='AddFromCatalogTest#anUnreachable*'      # hint removed
+[ERROR]   AddFromCatalogTest.anUnreachableRegistryIsReportedWithTheGitSourceToFallBackOn:161 error: Skill 'lint': cannot resolve localhost:1/acme/skills/lint:latest (Unable to create HTTP request). Its tag list could not be read either (Unable to create HTTP request).
+[INFO] BUILD FAILURE
+
+$ ./mvnw test -Dtest=AddFromCatalogTest                       # restored
+[INFO] Tests run: 8, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+```
+
+The two other new tests check that `--git` declares the git source, and that it is refused where
+there's nothing to choose: a skill with only a registry source, or an argument that is already a
+source.
+
+### Against ai-skills' generated catalog
+
+ai-skills#48 now holds the list instead of the prefix. `scripts/diderot-catalog.py` generates it
+from each `SKILL.md`, giving every skill both sources. It keeps entries whose git source points
+somewhere else, which are written by hand, and a workflow runs it with `--check` on every pull
+request. With a clone of that branch as the only catalog, from the jar:
+
+```console
+$ diderot add making-of --yes
+found sunix/making-of      oci://ghcr.io/sunix/skills/making-of
+  signed by   https://github.com/sunix/ai-skills/.github/workflows/push-skill-to-oci.yml@refs/heads/main
+  issuer      https://token.actions.githubusercontent.com
+locked making-of            ghcr.io/sunix/skills/making-of:latest@sha256:0f590367124b (tree:b22ca3276855157ff2b9974c95ea38cfb585fd49, signer ok)
+added making-of            oci://ghcr.io/sunix/skills/making-of (latest, signer pinned)
+
+$ diderot add making-of --git                                  # in another empty project
+found sunix/making-of      git+https://github.com/sunix/ai-skills#skills/documentation/making-of
+locked making-of            https://github.com/sunix/ai-skills@cff3dfc31824 (tree:b22ca3276855157ff2b9974c95ea38cfb585fd49)
+added making-of            git+https://github.com/sunix/ai-skills#skills/documentation/making-of (HEAD)
+```
+
+Compare the two `tree:` digests: they are the same. Over the registry and over git, it is byte for
+byte the same skill, and only the first one comes with a proof of who published it.
+
+For the firewall, I ran the jar with its HTTPS sent to a proxy that doesn't exist
+(`-Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=1`). That cuts the JVM off from ghcr.io but not git,
+which runs as its own process:
+
+```console
+$ diderot add making-of </dev/null
+found sunix/making-of      oci://ghcr.io/sunix/skills/making-of
+Failed to execute request: java.net.ConnectException
+	at java.net.http/jdk.internal.net.http.HttpClientImpl.send(HttpClientImpl.java:923)
+	… (two full stack traces from the ORAS SDK)
+error: Skill 'making-of': cannot resolve ghcr.io/sunix/skills/making-of:latest (Unable to create HTTP request). Its tag list could not be read either (Unable to create HTTP request).
+If the registry is out of reach (a firewall, for instance), the catalog also gives a git source, which carries no signature: `diderot add sunix/making-of --git`.
+exit=1
+
+$ diderot add making-of --git
+found sunix/making-of      git+https://github.com/sunix/ai-skills#skills/documentation/making-of
+locked making-of            https://github.com/sunix/ai-skills@cff3dfc31824 (tree:b22ca3276855157ff2b9974c95ea38cfb585fd49)
+added making-of            git+https://github.com/sunix/ai-skills#skills/documentation/making-of (HEAD)
+exit=0
+```
+
+The last two lines of the error are diderot's, and they say the right thing. The stack traces
+above them aren't diderot's: the ORAS SDK prints them on any connection failure. That predates this
+part, and it is the first thing a person behind a firewall would see.
 
 ## Following one `diderot add making-of` through the code
 
@@ -296,34 +517,44 @@ From the top. `AddCommand.call` sees an argument with no scheme and calls its `l
 `CatalogConfig` (the file, or the built-in sunix) and asks `Catalogs.list` for every catalog's
 skills. `list` calls `read` once per catalog and turns any exception into a `Problem`, which
 `AddCommand` prints as a warning. `read` is where the outside world is: `GitCli.ensureFresh`
-clones or fetches, `listFiles` and `readFile` read the tree without a checkout, and `Yaml.readMap`
-parses the frontmatter and the descriptor.
+clones or fetches, `blobExists` and `readFile` find `diderot-catalog.yaml` without a checkout, and
+`parse` turns its entries into `Skill`s or refuses the file.
 
-`Catalogs.lookUp` then picks exactly one `Skill` or throws, and its `source` becomes `declared`.
-From there `add` is the command parts six and eleven built. `Workspace.resolve` pulls, verifies and
-asks, and `ManifestEditor.add` writes the entry. Nothing in `Workspace` knows that catalogs exist.
-
-The whole suite on the branch: 98 tests, the 81 already on `main` and the 17 new ones, none
-skipped and none failing.
+`Catalogs.lookUp` then picks exactly one `Skill` or throws. `chooseSource` takes its registry
+source, or its git one with `--git`, and that becomes `declared`. From there `add` is the command
+parts six and eleven built. `Workspace.resolve` pulls, verifies and asks, and `ManifestEditor.add`
+writes the entry. If the registry doesn't answer, `Workspace` throws `RegistryFailure`, and `call`
+adds the hint on its way out. Nothing in `Workspace` knows that catalogs exist.
 
 `search` is the same path without the second half: `list`, then `Catalogs.search` to filter, then
 formatting.
 
-The tests follow the same layers. `CatalogsTest` builds real git repositories with `SkillRepo` and
-checks `read` alone: which source a skill becomes. `SearchCommandTest`, `AddFromCatalogTest` and
+The tests follow the same layers. `CatalogsTest` checks `parse` on YAML strings, and `read` on real
+git repositories built with `SkillRepo`. `SearchCommandTest`, `AddFromCatalogTest` and
 `CatalogCommandTest` go through picocli with a `--catalogs-file` in a temporary directory, so none
 of them touches the real `~/.config`.
 
+The whole suite on the branch: 101 tests, the 81 already on `main` and 20 new ones, none skipped and
+none failing.
+
 ## What this leaves open
+
+**Mirrors.** The Artifactory question has its answer in principle and not in code: a per-machine
+`mirrors:` setting that rewrites `ghcr.io` to a proxy, with `diderot.yaml` and the lock unchanged.
+The stack trace above shows that the ORAS SDK already has a `withMirrorFallback`. Two things need
+checking first: that sigstore's trust root (fetched through TUF) is reachable from behind the same
+firewall, and that an Artifactory remote repository keeps manifest annotations, where the signature
+travels. It deserves its own issue.
+
+**A catalog over OCI.** A catalog is still a git repository, which Artifactory won't proxy. Publishing
+`diderot-catalog.yaml` as an OCI artifact would let a company reach everything through one remote
+repository.
+
+**The ORAS stack traces.** A firewall's first impression of diderot is two screens of
+`ConnectException`. They should be silenced, leaving diderot's own two lines.
 
 **Picking from the results.** `search` prints and stops. With a terminal, it could offer to add
 the results you choose. #64 listed that as a later step, and it still is.
-
-**A skill the registry doesn't have.** With a descriptor, `add` declares
-`oci://<prefix>/<directory>` without checking that the repository exists. A skill that was never
-published there fails at resolution, with the registry's error. Falling back to the git source
-would hide a publishing problem behind an unsigned skill, so it doesn't, but the message could say
-what happened more plainly.
 
 **`catalogs.yaml` is rewritten whole.** `catalog add` and `catalog remove` write the file with the
 same YAML mapper as `diderot.lock`, so a comment written by hand is lost. That is fine for a file
