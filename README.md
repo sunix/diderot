@@ -91,8 +91,8 @@ understand one shape — a block list under `skills:` — and refuse anything el
 
 ### Finding a skill in a catalog
 
-You don't need to know a skill's URL. diderot searches **catalogs**: git repositories of skills,
-configured once per user. [sunix/ai-skills](https://github.com/sunix/ai-skills) is the built-in
+You don't need to know a skill's URL. diderot searches **catalogs**: lists of skills kept in git
+repositories, configured once per user. [sunix/ai-skills](https://github.com/sunix/ai-skills) is the built-in
 default.
 
 ```console
@@ -109,16 +109,23 @@ found sunix/push-to-surge  oci://ghcr.io/sunix/skills/push-to-surge
 anybody, whatever catalogs they have configured. A bare name that several catalogs offer is
 refused, with the full names to choose from.
 
-A catalog needs no index. Every directory holding a `SKILL.md` is a skill, named and described by
-its own frontmatter. An optional `diderot-catalog.yaml` at its root says the skills are also
-published to a registry:
+A catalog is one file, `diderot-catalog.yaml`, at the root of a git repository. Each entry names a
+skill and says where to get it: a registry source, a git source, or both. The skills don't have to
+live in the catalog's repository, so a team can keep a catalog of the skills it has vetted, wherever
+they are published.
 
 ```yaml
-oci: ghcr.io/sunix/skills     # each skill is <prefix>/<directory name>
+skills:
+  - name: push-to-surge
+    description: Add a GitHub Actions workflow that deploys a static site to Surge.
+    oci: oci://ghcr.io/sunix/skills/push-to-surge
+    git: git+https://github.com/sunix/ai-skills#skills/github-actions/push-to-surge
 ```
 
-With that file, `add` declares the registry source, which carries signatures. Without it, `add`
-declares `git+<url>#<path>`.
+With both sources, `add` declares the registry one, which carries a signature. If the registry
+can't be reached (a firewall, for instance), `add` says so and names the alternative:
+`diderot add sunix/push-to-surge --git` declares the git source instead, without a signature. It
+never switches by itself.
 
 ```console
 $ diderot catalog list
