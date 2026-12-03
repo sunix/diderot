@@ -327,6 +327,43 @@ class SignatureVerificationTest {
     }
 
     @Test
+    void aRefusalLaterInTheManifestLeavesAnEarlierConfirmedPinUnwritten() throws Exception {
+        // First skill: pinned to PUBLISHER, now signed by IDENTITY, so update asks and gets a yes.
+        // Second skill: pins a signer but carries no signature, so it refuses after that yes.
+        String changed = publishSigned("pin-then-refuse-changed");
+        String unsigned = publishUnsigned("pin-then-refuse-unsigned");
+        Path project = tmp.resolve("pin-then-refuse-consumer");
+        Files.createDirectories(project);
+        String manifest = """
+                skills:
+                  - name: making-of
+                    source: oci://%s
+                    version: v1
+                    signer:
+                      identity: %s
+                      issuer: %s
+                  - name: other
+                    source: oci://%s
+                    version: v1
+                    signer:
+                      identity: %s
+                      issuer: %s
+                targets: [claude]
+                """.formatted(changed, PUBLISHER, ISSUER, unsigned, IDENTITY, ISSUER);
+        Files.writeString(project.resolve("diderot.yaml"), manifest);
+        List<String> asked = new ArrayList<>();
+
+        IOException refusal = assertThrows(IOException.class,
+                () -> workspace(project, new StringWriter()).confirmingWith(answering(true, asked)).update());
+
+        assertEquals(List.of("  Trust the new signer for making-of?"), asked, "the yes was given");
+        assertTrue(refusal.getMessage().contains("carries no signature"), refusal.getMessage());
+        assertEquals(manifest, Files.readString(project.resolve("diderot.yaml")),
+                "the confirmed pin is not written when the run as a whole refuses");
+        assertFalse(Files.exists(project.resolve("diderot.lock")), "nothing was written");
+    }
+
+    @Test
     void aSignatureCopiedFromOtherBytesIsRefusedWithoutAQuestion() throws Exception {
         // A genuine staging signature, but over a different SKILL.md: what somebody gets by copying
         // a real bundle onto content they changed. Its certificate names a real identity.
