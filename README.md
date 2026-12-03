@@ -51,8 +51,34 @@ of what landed on disk (diderot re-computes git tree SHAs in pure Java, no `.git
 There is **no transformation step**: skills are already in the format agents read (`SKILL.md`
 folders), so install materializes the locked tree byte for byte — which is precisely what makes
 digest verification possible.
-`diderot status` uses the same hashing to report `ok` / `DRIFTED` / `MISSING` per skill —
-re-running `install` repairs drift. Git sources require the `git` binary on the PATH.
+`diderot status` uses the same hashing to report `ok` / `DRIFTED` / `MISSING` per skill, with
+the version installed — re-running `install` repairs drift. Git sources require the `git` binary
+on the PATH.
+
+```console
+$ diderot status
+ok       making-of            ghcr.io/sunix/skills/making-of:latest (1.4.0)   .claude/skills/making-of
+ok       lint                 https://github.com/foo/tools#lint@58abd575e5a3  .claude/skills/lint
+```
+
+A registry skill shows its tag, a git skill its commit; when the tag doesn't name a release, the
+`version.txt` the skill carries says which one it is. `status --json` gives the same facts with the
+digest and the pinned signer, for scripts and agents.
+
+`diderot show <name>` is the detail behind one line: what was declared and what it resolved to,
+who signed it, the description from its `SKILL.md` and its own release notes from `CHANGELOG.md`,
+all offline. `--remote` asks the source what is newer:
+
+```console
+$ diderot show making-of --remote
+making-of  https://github.com/sunix/ai-skills#skills/documentation/making-of@cff3dfc31824 (1.4.0)
+           declared   HEAD → cff3dfc31824
+…
+newest     https://github.com/sunix/ai-skills#skills/documentation/making-of@6d9e0c7e684f
+
+1.5.0  one commit per point, and open each section with the files to look at (#41)
+       review remarks written into the draft, and a guard so none ship (#44)
+```
 
 For OCI sources, `update` resolves the tag to a **manifest digest** and pins that in
 `resolved`; the `digest` line stays a git tree SHA of the content, so verification is
@@ -215,7 +241,8 @@ Then, Helm-style:
 | `diderot remove <name>` | — | undeclare it, unpin it, and delete the installed copies |
 | `diderot update` | `helm dependency update` | resolve constraints, fetch, (re)write `diderot.lock` |
 | `diderot install` | `helm dependency build` | install exactly what the lock pins (by digest) |
-| `diderot status` | — | report drift between installed skills and the lock |
+| `diderot status [--json]` | — | which version of each skill is installed, and any drift from the lock |
+| `diderot show <name> [--remote]` | `helm show chart` | what a skill is: version, signer, description, release notes |
 | `diderot push <dir> <oci-ref>` | `helm push` | package a skill and push it to an OCI registry |
 | `diderot search [term]` | `helm search repo` | find skills in the configured catalogs |
 | `diderot catalog list\|add\|remove` | `helm repo list\|add\|remove` | manage the catalogs, per user |
