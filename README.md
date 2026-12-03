@@ -89,6 +89,55 @@ Both commands edit `diderot.yaml` by splicing lines rather than by rewriting it 
 so comments, key order, indentation and flow sequences like `targets: [claude]` all survive. They
 understand one shape — a block list under `skills:` — and refuse anything else rather than guessing.
 
+### Finding a skill in a catalog
+
+You don't need to know a skill's URL. diderot searches **catalogs**: lists of skills kept in git
+repositories, configured once per user. [sunix/ai-skills](https://github.com/sunix/ai-skills) is the built-in
+default.
+
+```console
+$ diderot search surge
+sunix/pr-preview-surge  Add a GitHub Actions workflow that deploys a pull request preview of a stat…
+sunix/push-to-surge     Add a GitHub Actions workflow that deploys a static site (Jekyll, Hugo, Vit…
+
+$ diderot add sunix/push-to-surge      # or `diderot add push-to-surge` if one catalog has it
+found sunix/push-to-surge  oci://ghcr.io/sunix/skills/push-to-surge
+…
+```
+
+`add` writes the source the catalog gives, not the catalog name, so `diderot.yaml` works for
+anybody, whatever catalogs they have configured. A bare name that several catalogs offer is
+refused, with the full names to choose from.
+
+A catalog is one file, `diderot-catalog.yaml`, at the root of a git repository. Each entry names a
+skill and says where to get it: a registry source, a git source, or both. The skills don't have to
+live in the catalog's repository, so a team can keep a catalog of the skills it has vetted, wherever
+they are published.
+
+```yaml
+skills:
+  - name: push-to-surge
+    description: Add a GitHub Actions workflow that deploys a static site to Surge.
+    oci: oci://ghcr.io/sunix/skills/push-to-surge
+    git: git+https://github.com/sunix/ai-skills#skills/github-actions/push-to-surge
+```
+
+With both sources, `add` declares the registry one, which carries a signature. If the registry
+can't be reached (a firewall, for instance), `add` says so and names the alternative:
+`diderot add sunix/push-to-surge --git` declares the git source instead, without a signature. It
+never switches by itself.
+
+```console
+$ diderot catalog list
+NAME   SOURCE
+sunix  git+https://github.com/sunix/ai-skills
+$ diderot catalog add acme git+https://github.com/acme/skills
+$ diderot catalog remove sunix           # remembered: the default does not come back
+```
+
+The list lives in `$XDG_CONFIG_HOME/diderot/catalogs.yaml` (`~/.config/diderot/catalogs.yaml`).
+Each catalog is fetched into diderot's git cache on every `search` and `add <name>`.
+
 ### Confirming who signed a skill
 
 When a registry skill is signed, `add` shows who signed it and asks before trusting them:
@@ -162,12 +211,14 @@ Then, Helm-style:
 
 | Command | Helm equivalent | Effect |
 |---------|-----------------|--------|
-| `diderot add <source>` | `helm dependency add` | declare a skill in `diderot.yaml` and pin that one in the lock |
+| `diderot add <source\|name>` | `helm dependency add` | declare a skill in `diderot.yaml` and pin that one in the lock |
 | `diderot remove <name>` | — | undeclare it, unpin it, and delete the installed copies |
 | `diderot update` | `helm dependency update` | resolve constraints, fetch, (re)write `diderot.lock` |
 | `diderot install` | `helm dependency build` | install exactly what the lock pins (by digest) |
 | `diderot status` | — | report drift between installed skills and the lock |
 | `diderot push <dir> <oci-ref>` | `helm push` | package a skill and push it to an OCI registry |
+| `diderot search [term]` | `helm search repo` | find skills in the configured catalogs |
+| `diderot catalog list\|add\|remove` | `helm repo list\|add\|remove` | manage the catalogs, per user |
 
 ## Install
 

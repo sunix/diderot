@@ -69,6 +69,11 @@ public class GitCli {
         }
     }
 
+    /** The content of the file {@code path} at {@code commit}, read as UTF-8. */
+    public String readFile(Path repo, String commit, String path) throws IOException {
+        return run(repo, "git", "show", commit + ":" + path);
+    }
+
     /** Extracts the directory {@code path} at {@code commit} into {@code dest} (created if needed). */
     public void extract(Path repo, String commit, String path, Path dest) throws IOException {
         List<String> cmd = new ArrayList<>(List.of("git", "archive", "--format=tar"));

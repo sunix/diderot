@@ -1,8 +1,10 @@
 package org.sunix.diderot;
 
 import org.sunix.diderot.commands.AddCommand;
+import org.sunix.diderot.commands.CatalogCommand;
 import org.sunix.diderot.commands.InstallCommand;
 import org.sunix.diderot.commands.RemoveCommand;
+import org.sunix.diderot.commands.SearchCommand;
 import org.sunix.diderot.commands.PushCommand;
 import org.sunix.diderot.commands.StatusCommand;
 import org.sunix.diderot.commands.UpdateCommand;
@@ -15,7 +17,8 @@ import picocli.CommandLine.Spec;
 @Command(name = "diderot", mixinStandardHelpOptions = true, versionProvider = BuildVersionProvider.class,
         description = "Package manager for AI agent skills — Helm-style manifests and lockfiles over git and OCI registry sources.",
         subcommands = { AddCommand.class, RemoveCommand.class, UpdateCommand.class, InstallCommand.class,
-                StatusCommand.class, PushCommand.class })
+                StatusCommand.class, PushCommand.class, CatalogCommand.class,
+                SearchCommand.class })
 public class DiderotCommand implements Runnable {
 
     @Spec

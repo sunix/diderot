@@ -5,7 +5,7 @@ and the implementation work — kept here for new contributors, or anyone curiou
 together. Written in a blog-ish style rather than as formal docs, split into one post per
 chapter so each stays a readable size. Updated on request as the work progresses.*
 
-*Last updated: 2026-12-01.*
+*Last updated: 2026-12-03.*
 
 ## Posts
 
@@ -82,3 +82,10 @@ chapter so each stays a readable size. Updated on request as the work progresses
     yes, and offers a pin to skills that have none. Three answers instead of two, verifying a signer
     against its own identity before anyone is asked to trust it, writing the pin only after every
     skill resolved, and a claim about `System.console()` that turned out true only on JDK 22 to 24.
+12. [Finding a skill without knowing its URL](doc/making-of/12-catalogs.md) — catalogs: a per-user
+    list with sunix/ai-skills as the default, `diderot search`, and `diderot add making-of`
+    declaring the source the catalog gives, never the catalog itself. A first version read the
+    `SKILL.md` files a repository already has; skills from elsewhere and a registry behind a
+    company firewall turned it into a list, where each skill gives a signed registry source, a git
+    source, or both, and `--git` is never taken without asking. Helm 4 checked: still no search on
+    OCI.
