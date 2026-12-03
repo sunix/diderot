@@ -68,7 +68,7 @@ public class CatalogCommand implements Runnable {
         }
     }
 
-    @Command(name = "add", mixinStandardHelpOptions = true, description = "Add a catalog: a git repository of skills.")
+    @Command(name = "add", mixinStandardHelpOptions = true, description = "Add a catalog: a git repository holding a diderot-catalog.yaml, the list of skills it offers.")
     static class AddCatalog implements Callable<Integer> {
         @Parameters(index = "0", paramLabel = "<name>", description = "Short name, used as <name>/<skill>.")
         String name;

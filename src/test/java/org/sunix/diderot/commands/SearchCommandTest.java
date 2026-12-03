@@ -1,8 +1,8 @@
 package org.sunix.diderot.commands;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.sunix.diderot.testutil.SkillRepo.catalog;
 import static org.sunix.diderot.testutil.SkillRepo.commit;
-import static org.sunix.diderot.testutil.SkillRepo.skill;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
@@ -28,13 +28,16 @@ class SearchCommandTest {
     @BeforeEach
     void setUp() throws Exception {
         Path acme = tmp.resolve("acme");
-        skill(acme, "skills/documentation/making-of", "making-of",
-                "Keep a first-person making-of journal of how a project is built.");
-        skill(acme, "skills/github-actions/release-please", "release-please",
-                "Add a GitHub Actions workflow that automates semantic versioning, changelogs, and"
-                        + " GitHub Releases using release-please and Conventional Commits.");
-        Files.createDirectories(acme.resolve("not-a-skill"));
-        Files.writeString(acme.resolve("not-a-skill/README.md"), "no SKILL.md here\n");
+        catalog(acme, """
+                skills:
+                  - name: release-please
+                    description: Add a GitHub Actions workflow that automates semantic versioning, \
+                changelogs, and GitHub Releases using release-please and Conventional Commits.
+                    oci: oci://ghcr.io/acme/skills/release-please
+                  - name: making-of
+                    description: Keep a first-person making-of journal of how a project is built.
+                    git: git+https://github.com/acme/skills#making-of
+                """);
         commit(acme);
 
         catalogsFile = tmp.resolve("catalogs.yaml");
@@ -69,8 +72,8 @@ class SearchCommandTest {
         assertEquals("""
                 acme/making-of       Keep a first-person making-of journal of how a project is built.
                 acme/release-please  Add a GitHub Actions workflow that automates semantic versioning, changelogs,…
-                """, out.toString(), "sorted by name, the directory without SKILL.md left out, and the long"
-                + " description cut to a 100-column line");
+                """, out.toString(), "sorted by name whatever the file's order, and the long description cut"
+                + " to a 100-column line");
     }
 
     @Test

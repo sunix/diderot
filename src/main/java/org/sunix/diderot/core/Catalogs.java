@@ -4,31 +4,45 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 import org.sunix.diderot.git.GitCli;
 
 /**
- * Reads what the configured catalogs offer. A catalog is a git repository of skills, and nothing in
- * it has to be maintained for diderot: every directory holding a {@code SKILL.md} is a skill, named
- * and described by that file's own frontmatter, which agents already require.
+ * Reads what the configured catalogs offer. A catalog is a git repository holding one file,
+ * {@code diderot-catalog.yaml}, that lists skills:
  *
- * <p>The one optional file is {@code diderot-catalog.yaml} at the catalog's root. When it says
- * {@code oci: ghcr.io/sunix/skills}, the catalog's skills are also published there, as
- * {@code <prefix>/<directory name>}, and that is the source {@code add} writes: a registry source
- * carries signatures, a git source does not.
+ * <pre>
+ * skills:
+ *   - name: making-of
+ *     description: Keep a making-of journal.
+ *     oci: oci://ghcr.io/sunix/skills/making-of
+ *     git: git+https://github.com/sunix/ai-skills#skills/documentation/making-of
+ * </pre>
+ *
+ * <p>An entry gives a registry source, a git source, or both. The skills need not live in the
+ * catalog's repository: an entry is only a name, a description and where to get it, so a catalog can
+ * list skills published by anybody. With both sources, {@code add} declares the registry one, which
+ * carries a signature; the git one is there for whoever cannot reach the registry.
  */
 public final class Catalogs {
 
-    /** The file a catalog can describe itself with. */
+    /** The file a catalog is, at the root of its repository (or of the path its source names). */
     public static final String DESCRIPTOR = "diderot-catalog.yaml";
 
-    /** One skill a catalog offers, with the source {@code add} would write for it. */
-    public record Skill(String catalog, String name, String description, String source) {
+    /** One skill a catalog offers, with the sources it gives for it; either may be null, not both. */
+    public record Skill(String catalog, String name, String description, String oci, String git) {
         public String qualifiedName() {
             return catalog + "/" + name;
+        }
+
+        /** The source {@code add} declares by default: the registry one when there is one, for its signature. */
+        public String source() {
+            return oci != null ? oci : git;
         }
     }
 
@@ -59,28 +73,50 @@ public final class Catalogs {
         return new Listing(skills, problems);
     }
 
-    /** The skills of one catalog, sorted by name, from its default branch as just fetched. */
+    /**
+     * The skills of one catalog, sorted by name, from its default branch as just fetched. A file with
+     * one bad entry is refused whole, naming the entry: a catalog is written for others, and a
+     * mistake its author never sees would only show up as a skill nobody can find.
+     */
     public List<Skill> read(CatalogConfig.Catalog catalog) throws IOException {
         SourceRef ref = SourceRef.parse(catalog.source);
         Path repo = git.ensureFresh(ref.url());
         String commit = git.resolveCommit(repo, "HEAD");
-        String prefix = ref.path().isEmpty() ? "" : ref.path() + "/";
-        String oci = ociPrefix(repo, commit, prefix);
+        String file = ref.path().isEmpty() ? DESCRIPTOR : ref.path() + "/" + DESCRIPTOR;
+        if (!git.blobExists(repo, commit, file)) {
+            throw new IOException("no " + file + " in " + ref.url() + ", so nothing to list.");
+        }
+        return parse(catalog.name, file, git.readFile(repo, commit, file));
+    }
 
+    /** The entries of a {@code diderot-catalog.yaml}, checked one by one. */
+    static List<Skill> parse(String catalog, String file, String text) throws IOException {
+        Object entries = Yaml.readMap(text).get("skills");
+        if (!(entries instanceof List<?> list)) {
+            throw new IOException(file + " has no `skills:` list.");
+        }
         List<Skill> skills = new ArrayList<>();
-        for (String file : git.listFiles(repo, commit)) {
-            if (!file.startsWith(prefix) || !(file.equals(prefix + "SKILL.md") || file.endsWith("/SKILL.md"))) {
-                continue;
+        Set<String> names = new HashSet<>();
+        for (int i = 0; i < list.size(); i++) {
+            String where = file + ", skill " + (i + 1);
+            if (!(list.get(i) instanceof Map<?, ?> entry)) {
+                throw new IOException(where + ": expected name, description, oci and/or git.");
             }
-            String dir = file.equals("SKILL.md") ? "" : file.substring(0, file.length() - "/SKILL.md".length());
-            String dirName = lastSegment(dir.isEmpty() ? ref.url() : dir);
-            Map<String, Object> front = frontmatter(git.readFile(repo, commit, file));
-            String name = text(front.get("name"), dirName);
-            String description = text(front.get("description"), "");
-            String source = oci != null
-                    ? "oci://" + oci + "/" + dirName
-                    : "git+" + ref.url() + (dir.isEmpty() ? "" : "#" + dir);
-            skills.add(new Skill(catalog.name, name, description, source));
+            String name = text(entry.get("name"));
+            if (name == null) {
+                throw new IOException(where + ": no name.");
+            }
+            where = file + ", skill '" + name + "'";
+            if (!names.add(name)) {
+                throw new IOException(where + " is listed twice.");
+            }
+            String oci = source(entry.get("oci"), SourceRef.Kind.OCI, "a registry source (oci://…)", where);
+            String git = source(entry.get("git"), SourceRef.Kind.GIT, "a git source (git+…)", where);
+            if (oci == null && git == null) {
+                throw new IOException(where + ": needs an oci: or a git: source, or both.");
+            }
+            String description = text(entry.get("description"));
+            skills.add(new Skill(catalog, name, description == null ? "" : description, oci, git));
         }
         skills.sort(Comparator.comparing(Skill::name));
         return skills;
@@ -130,45 +166,24 @@ public final class Catalogs {
                 + ". Add one of them by its full name.");
     }
 
-    /** The registry prefix {@code diderot-catalog.yaml} declares, without scheme or trailing slash. */
-    private String ociPrefix(Path repo, String commit, String prefix) throws IOException {
-        if (!git.blobExists(repo, commit, prefix + DESCRIPTOR)) {
+    /** One of an entry's sources, or null when absent; present, it must be a source of that kind. */
+    private static String source(Object value, SourceRef.Kind kind, String expected, String where)
+            throws IOException {
+        String source = text(value);
+        if (source == null) {
             return null;
         }
-        Object oci = Yaml.readMap(git.readFile(repo, commit, prefix + DESCRIPTOR)).get("oci");
-        if (!(oci instanceof String value) || value.isBlank()) {
-            return null;
+        try {
+            if (SourceRef.parse(source).kind() == kind) {
+                return source;
+            }
+        } catch (RuntimeException e) {
+            // reported below, with what it should have been
         }
-        String trimmed = value.trim();
-        if (trimmed.startsWith("oci://")) {
-            trimmed = trimmed.substring("oci://".length());
-        }
-        while (trimmed.endsWith("/")) {
-            trimmed = trimmed.substring(0, trimmed.length() - 1);
-        }
-        return trimmed;
+        throw new IOException(where + ": " + source + " is not " + expected + ".");
     }
 
-    /** The YAML between the opening {@code ---} and the next one; empty when there is none. */
-    static Map<String, Object> frontmatter(String skillMd) throws IOException {
-        String text = skillMd.replace("\r\n", "\n");
-        if (!text.startsWith("---\n")) {
-            return Map.of();
-        }
-        int end = text.indexOf("\n---", 3);
-        if (end < 0) {
-            return Map.of();
-        }
-        return Yaml.readMap(text.substring(4, end + 1));
-    }
-
-    private static String text(Object value, String fallback) {
-        return value instanceof String s && !s.isBlank() ? s.strip() : fallback;
-    }
-
-    private static String lastSegment(String path) {
-        String trimmed = path.endsWith("/") ? path.substring(0, path.length() - 1) : path;
-        String last = trimmed.substring(trimmed.lastIndexOf('/') + 1);
-        return last.endsWith(".git") ? last.substring(0, last.length() - ".git".length()) : last;
+    private static String text(Object value) {
+        return value instanceof String s && !s.isBlank() ? s.strip() : null;
     }
 }

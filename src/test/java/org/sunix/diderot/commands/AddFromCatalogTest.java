@@ -2,6 +2,7 @@ package org.sunix.diderot.commands;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.sunix.diderot.testutil.SkillRepo.catalog;
 import static org.sunix.diderot.testutil.SkillRepo.commit;
 import static org.sunix.diderot.testutil.SkillRepo.skill;
 
@@ -18,7 +19,8 @@ import picocli.CommandLine;
 
 /**
  * `add <name>`: a skill named from the configured catalogs, declared by the source the catalog gives
- * for it. Two local catalogs, both offering `making-of`, so a bare name can be ambiguous.
+ * for it. Two local catalogs, both offering `making-of`, so a bare name can be ambiguous; each lists
+ * skills from its own repository, by their git source.
  */
 class AddFromCatalogTest {
 
@@ -37,9 +39,24 @@ class AddFromCatalogTest {
         acme = tmp.resolve("acme");
         skill(acme, "skills/documentation/making-of", "making-of", "Keep a making-of journal.");
         skill(acme, "skills/github-actions/release-please", "release-please", "Automate releases.");
+        catalog(acme, """
+                skills:
+                  - name: making-of
+                    description: Keep a making-of journal.
+                    git: git+file://%1$s#skills/documentation/making-of
+                  - name: release-please
+                    description: Automate releases.
+                    git: git+file://%1$s#skills/github-actions/release-please
+                """.formatted(acme));
         commit(acme);
         other = tmp.resolve("other");
         skill(other, "making-of", "making-of", "Another journal.");
+        catalog(other, """
+                skills:
+                  - name: making-of
+                    description: Another journal.
+                    git: git+file://%s#making-of
+                """.formatted(other));
         commit(other);
 
         catalogsFile = tmp.resolve("catalogs.yaml");

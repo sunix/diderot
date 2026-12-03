@@ -3,7 +3,7 @@ package org.sunix.diderot.testutil;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-/** Builds a git repository of skills, the shape a catalog has. */
+/** Builds git repositories of skills, and catalogs listing them. */
 public final class SkillRepo {
 
     private SkillRepo() {
@@ -14,6 +14,12 @@ public final class SkillRepo {
         Files.createDirectories(repo.resolve(dir));
         Files.writeString(repo.resolve(dir).resolve("SKILL.md"),
                 "---\nname: " + name + "\ndescription: " + description + "\n---\nInstructions.\n");
+    }
+
+    /** Writes the catalog file at the root of {@code repo}: a {@code skills:} list, given as YAML. */
+    public static void catalog(Path repo, String yaml) throws Exception {
+        Files.createDirectories(repo);
+        Files.writeString(repo.resolve("diderot-catalog.yaml"), yaml);
     }
 
     /** Turns the directory into a repository on `main` with everything committed. */
