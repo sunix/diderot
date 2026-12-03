@@ -498,28 +498,86 @@ public class Workspace {
         return Files.isRegularFile(lockPath()) ? readLock() : new LockFile();
     }
 
-    /** Compare installed skills against the lockfile; returns the number of problems found. */
-    public int status(List<String> targetOverrides) throws IOException {
+    /** One locked skill in one agent directory, and whether what is there matches the lock. */
+    public record SkillStatus(LockedSkill locked, String target, Path path, String state, String version) {
+        public boolean ok() {
+            return "ok".equals(state);
+        }
+
+        /**
+         * The reference, followed by the release it is when the reference doesn't say:
+         * {@code making-of:latest (1.4.0)}, {@code ai-skills#…@cff3dfc31824 (1.4.0)}.
+         */
+        public String described() {
+            return version == null || version.equals(locked.tag) ? reference() : reference() + " (" + version + ")";
+        }
+
+        /**
+         * Which version is installed, in the words {@code update} prints in its {@code locked} line:
+         * a registry reference with the tag it resolved, or a git URL at the commit it resolved. The
+         * two kinds look different on purpose: a tag names a release, a commit only a point in a
+         * branch.
+         */
+        public String reference() {
+            SourceRef ref = SourceRef.parse(locked.source);
+            return ref.kind() == SourceRef.Kind.OCI
+                    ? ref.url() + ":" + (locked.tag == null ? "?" : locked.tag)
+                    : ref.url() + (ref.path().isEmpty() ? "" : "#" + ref.path()) + "@" + shortSha(locked.resolved);
+        }
+    }
+
+    /**
+     * Every locked skill in every target directory, compared with the lock. Reads only the lock and
+     * the disk: {@code status} is part of the half of diderot that works offline.
+     */
+    public List<SkillStatus> inspect(List<String> targetOverrides) throws IOException {
         LockFile lock = readLock();
         List<TargetLayout> targets = resolveTargets(targetOverrides);
-        int problems = 0;
+        List<SkillStatus> statuses = new ArrayList<>();
         for (LockedSkill skill : lock.skills) {
             for (TargetLayout target : targets) {
                 Path dest = target.skillsDir(root).resolve(skill.name);
                 String state;
                 if (!Files.isDirectory(dest)) {
                     state = "MISSING";
-                    problems++;
                 } else if (("tree:" + GitTreeHasher.treeSha(dest)).equals(skill.digest)) {
                     state = "ok";
                 } else {
                     state = "DRIFTED";
-                    problems++;
                 }
-                out.printf("%-8s %-20s %s%n", state, skill.name, root.relativize(dest));
+                statuses.add(new SkillStatus(skill, target.name().toLowerCase(java.util.Locale.ROOT),
+                        root.relativize(dest), state, releaseOf(dest)));
             }
         }
-        return problems;
+        return statuses;
+    }
+
+    /**
+     * The release an installed skill says it is, from the {@code version.txt} release-please keeps in
+     * each skill directory and which therefore ships inside the artifact. A floating tag such as
+     * {@code latest}, or a git branch, says nothing about which release was installed; this file
+     * does, offline. Null when there is no such file, or it holds something other than a version.
+     */
+    private static String releaseOf(Path installed) throws IOException {
+        Path file = installed.resolve("version.txt");
+        if (!Files.isRegularFile(file)) {
+            return null;
+        }
+        String text = Files.readString(file).strip();
+        return text.matches("\\d+\\.\\d+\\.\\d+([-+][0-9A-Za-z.+-]*)?") ? text : null;
+    }
+
+    /** Prints one line per skill and target, with the version installed; returns the number of problems. */
+    public int status(List<String> targetOverrides) throws IOException {
+        List<SkillStatus> statuses = inspect(targetOverrides);
+        // The reference column is as wide as its longest entry, never cut: a version that has to be
+        // guessed from a truncated reference is the question this column exists to answer.
+        int width = statuses.stream().mapToInt(s -> s.described().length()).max().orElse(0);
+        for (SkillStatus status : statuses) {
+            out.printf("%-8s %-20s %-" + width + "s  %s%n", status.state(), status.locked().name,
+                    status.described(), status.path());
+        }
+        return (int) statuses.stream().filter(s -> !s.ok()).count();
     }
 
     private Manifest readManifest() throws IOException {
