@@ -1,20 +1,46 @@
 # Finding a skill without knowing its URL
 
-*Part twelve of [diderot's making-of](../../MAKING-OF.md): catalogs. `diderot search` finds a
-skill by what it does, and `diderot add making-of` declares it without anybody typing a registry
-URL. The first version read a catalog's `SKILL.md` files and needed no index. Two questions about
-companies (skills from elsewhere, a registry behind a firewall) turned it into a list after all,
-where each skill gives a registry source, a git source, or both.*
+*Part twelve of [diderot's making-of](../../MAKING-OF.md): catalogs, from
+[#64](https://github.com/sunix/diderot/issues/64).*
 
-> [Part eleven](11-confirming-the-signer.md) ended on what was still missing: every example started
-> from `oci://ghcr.io/sunix/skills/making-of`, typed in full. That is
-> [#64](https://github.com/sunix/diderot/issues/64), and this part builds it.
+## The goal
+
+[Part eleven](11-confirming-the-signer.md) ended with every example starting from
+`oci://ghcr.io/sunix/skills/making-of`, typed in full. Nobody remembers a URL like that.
+[#64](https://github.com/sunix/diderot/issues/64) asks for what package managers have had for a long
+time: lists of skills to search, configured once per user, and a skill added by its name.
+
+```console
+$ diderot catalog list
+NAME   SOURCE
+sunix  git+https://github.com/sunix/ai-skills
+$ diderot catalog add acme git+https://github.com/acme/skills    # as many catalogs as you like
+
+$ diderot search release
+sunix/release-please  Add a GitHub Actions workflow that automates semantic versioning, changelogs,…
+
+$ diderot add release-please          # or sunix/release-please, if acme has one too
+```
+
+In short:
+
+- **Several catalogs**, kept per user in `~/.config/diderot/catalogs.yaml`. With no file, the list
+  is sunix/ai-skills alone. Removing it is allowed, and remembered.
+- **`search [term]`** looks through all of them, by name and description.
+- **`add <name>`** takes `<catalog>/<name>`, or a bare `<name>` when only one catalog has it.
+  `diderot.yaml` records the skill's source, so a project never depends on anybody's catalogs.
+- **The signed source when there is one.** A skill published to a registry should be added from
+  there, so that part eleven's signer confirmation applies.
+
+The issue also proposed how a catalog would work: a git repository scanned for `SKILL.md` files,
+with an optional registry prefix. That is what got built first, and the second half of this part
+is how two questions about companies changed it into a list where each skill gives a registry
+source, a git source, or both.
 
 ## What `add making-of` did before
 
-The goal fits in one line: `diderot add making-of`, in an empty directory, should end with a
-`diderot.yaml` that declares the right source. Before writing anything, I asked the released 0.5.0
-binary for the three commands this part is about:
+Before writing anything, I asked the released 0.5.0 binary for the three commands this part is
+about:
 
 ```console
 $ diderot catalog list
