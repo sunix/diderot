@@ -27,7 +27,7 @@ public interface Confirm {
         return question -> Optional.of(true);
     }
 
-    /** Agents and CI: nobody is there to answer. */
+    /** No terminal, as in a coding agent's shell or a CI job: nobody is there to answer. */
     static Confirm nobody() {
         return question -> Optional.empty();
     }

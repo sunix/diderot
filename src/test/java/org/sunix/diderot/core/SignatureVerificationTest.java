@@ -320,8 +320,15 @@ class SignatureVerificationTest {
         IOException headless = assertThrows(IOException.class, () -> workspace(project, new StringWriter())
                 .confirmingWith(Confirm.nobody()).update());
 
-        assertTrue(declined.getMessage().contains("not by the expected signer"), declined.getMessage());
-        assertTrue(headless.getMessage().contains("--yes"), headless.getMessage());
+        // The registry digest changes with every run, so it is masked before comparing.
+        String refused = "Skill 'making-of': " + repository + "@sha256:… is signed, but not by the expected signer.\n"
+                + "       expected  " + PUBLISHER + "\n"
+                + "       found     " + IDENTITY + "\n"
+                + "       Nothing was written.";
+        assertEquals(refused, withoutDigest(declined.getMessage()), "no: the refusal as before");
+        assertEquals(refused + "\n       No terminal to confirm the new signer on: run in a terminal, or pass"
+                + " --yes once you have read the identity above.", withoutDigest(headless.getMessage()),
+                "nobody to ask: the same refusal, then the way forward");
         assertEquals(manifest, Files.readString(project.resolve("diderot.yaml")));
         assertFalse(Files.exists(project.resolve("diderot.lock")), "nothing was written");
     }
@@ -397,6 +404,10 @@ class SignatureVerificationTest {
             asked.add(question);
             return Optional.of(answer);
         };
+    }
+
+    private static String withoutDigest(String message) {
+        return message.replaceAll("@sha256:[0-9a-f]+", "@sha256:…");
     }
 
     private static Confirm neverAsked() {

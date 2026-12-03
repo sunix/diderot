@@ -156,9 +156,10 @@ trusted yet.**
 - A signer that is already pinned is verified without a question. An unsigned skill is never asked
   about.
 
-With no terminal (agents, CI), a question that must be answered becomes a refusal, never a silent
-skip. Read the identity it prints, then pass `--yes` to accept it, or `add --no-pin-signer` to
-declare the skill without a signer. The one exception is `update`'s offer to pin an unpinned skill:
+Adding a skill is a person's decision. Without a terminal, typically because a coding agent runs
+the command for that person, a question that must be answered becomes a refusal, never a silent
+skip. The person reads the identity it prints, then the command is rerun with `--yes` to accept it,
+or `add --no-pin-signer` declares the skill without a signer. The one exception is `update`'s offer to pin an unpinned skill:
 it only prints a note, so existing pipelines keep working.
 
 ### Versions and ranges
