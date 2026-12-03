@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.6.0](https://github.com/sunix/diderot/compare/v0.5.0...v0.6.0) (2026-12-03)
+
+
+### Features
+
+* global skill catalogs, search, and add by name ([#68](https://github.com/sunix/diderot/issues/68)) ([ffd459c](https://github.com/sunix/diderot/commit/ffd459c5d9fd4990a62201d46351bd715793d900))
+* **signing:** ask before trusting a signer the project has not trusted yet ([#65](https://github.com/sunix/diderot/issues/65)) ([fe224a1](https://github.com/sunix/diderot/commit/fe224a1526333811efd44b0c6ec456a07beeefa0))
+
+
+### Bug Fixes
+
+* no-terminal wording names agents, not CI; full refusal in update's test ([#67](https://github.com/sunix/diderot/issues/67)) ([7113006](https://github.com/sunix/diderot/commit/7113006ad9305bc635a348cbc23a85e2856d30dc))
+
+
+### Documentation
+
+* **making-of:** part ten, the first real signature ([#52](https://github.com/sunix/diderot/issues/52)) ([dc38f19](https://github.com/sunix/diderot/commit/dc38f191c92c5d76911313215a2b1b7b91a4ebb1))
+
 ## [0.5.0](https://github.com/sunix/diderot/compare/v0.4.3...v0.5.0) (2026-10-28)
 
 
