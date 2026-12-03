@@ -163,7 +163,7 @@ public class Workspace {
             digest = oci.resolveDigest(ref.url() + ":" + tag);
         } catch (RuntimeException e) {
             // Bare registry errors name neither the reference that failed nor what does exist.
-            throw new IOException("Skill '" + skill.name + "': cannot resolve " + ref.url() + ":" + tag
+            throw new RegistryFailure("Skill '" + skill.name + "': cannot resolve " + ref.url() + ":" + tag
                     + " (" + e.getMessage() + "). " + publishedTags(ref), e);
         }
         Path content = oci.cachedPull(ref.url(), digest);
@@ -280,6 +280,17 @@ public class Workspace {
         out.flush();
     }
 
+    /**
+     * The registry did not answer for a skill: unreachable, refusing, or without that repository. Kept
+     * apart from every other failure so that {@code add} can say a git source exists, which it must
+     * not say about a refused signature: switching transport is not a way around a signer.
+     */
+    public static final class RegistryFailure extends IOException {
+        RegistryFailure(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+
     /** A signature that verifies, by somebody other than the pinned signer. Carries the bundle. */
     private static final class SignerMismatch extends IOException {
         final transient String bundle;
@@ -377,7 +388,7 @@ public class Workspace {
         try {
             return oci.listTags(ref.url());
         } catch (RuntimeException e) {
-            throw new IOException("Skill '" + skill.name + "': cannot list the tags of " + ref.url()
+            throw new RegistryFailure("Skill '" + skill.name + "': cannot list the tags of " + ref.url()
                     + ", which " + skill.version + " needs in order to resolve (" + e.getMessage() + ").", e);
         }
     }

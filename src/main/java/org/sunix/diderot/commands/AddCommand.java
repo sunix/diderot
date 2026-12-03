@@ -40,6 +40,17 @@ public class AddCommand implements Callable<Integer> {
     @Mixin
     CatalogCommand.ConfigFile catalogs;
 
+    /**
+     * Never automatic: a registry that fails to answer could be a firewall, or somebody keeping the
+     * signed source out of reach so that the unsigned one gets used. Only the person running the
+     * command can tell which.
+     */
+    @Option(names = "--git",
+            description = "For a skill named from a catalog that gives both: declare its git source "
+                    + "instead of its registry one, when the registry cannot be reached (a firewall, "
+                    + "for instance). A git source carries no signature.")
+    boolean gitOption;
+
     @Option(names = "--name",
             description = "Skill name. Defaults to the catalog's name for it, or else the last segment "
                     + "of the source.")
@@ -88,15 +99,20 @@ public class AddCommand implements Callable<Integer> {
         Path root = directory.toAbsolutePath().normalize();
         Path manifestPath = root.resolve("diderot.yaml");
         String original = null;
+        Catalogs.Skill listed = null;
         try {
+            if (gitOption && isSource(source)) {
+                throw new IllegalArgumentException("--git chooses between the sources a catalog gives for"
+                        + " a skill; " + source + " is already a source.");
+            }
             if (pinSigner && noPinSigner) {
                 throw new IllegalArgumentException(
                         "--pin-signer and --no-pin-signer contradict each other.");
             }
             // Anything that is not a source is a name to look up in the catalogs. What gets declared
             // is the source the catalog gives for it, so diderot.yaml never depends on a catalog.
-            Catalogs.Skill listed = isSource(source) ? null : lookUp(source);
-            String declared = listed == null ? source : listed.source();
+            listed = isSource(source) ? null : lookUp(source);
+            String declared = listed == null ? source : chooseSource(listed);
             if (listed != null) {
                 out.printf("found %-20s %s%n", listed.qualifiedName(), declared);
             }
@@ -158,9 +174,26 @@ public class AddCommand implements Callable<Integer> {
             return 0;
         } catch (Exception e) {
             restore(manifestPath, original);
-            spec.commandLine().getErr().println("error: " + e.getMessage());
+            String hint = e instanceof Workspace.RegistryFailure && listed != null && !gitOption
+                    && listed.git() != null
+                    ? "\nIf the registry is out of reach (a firewall, for instance), the catalog also gives"
+                            + " a git source, which carries no signature: `diderot add " + listed.qualifiedName()
+                            + " --git`."
+                    : "";
+            spec.commandLine().getErr().println("error: " + e.getMessage() + hint);
             return 1;
         }
+    }
+
+    private String chooseSource(Catalogs.Skill listed) {
+        if (!gitOption) {
+            return listed.source();
+        }
+        if (listed.git() == null) {
+            throw new IllegalArgumentException("Catalog " + listed.catalog() + " gives no git source for "
+                    + listed.name() + ", only " + listed.oci() + ".");
+        }
+        return listed.git();
     }
 
     private static boolean isSource(String argument) {
