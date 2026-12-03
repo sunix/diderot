@@ -6,6 +6,8 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.Callable;
 
+import org.sunix.diderot.core.CatalogConfig;
+import org.sunix.diderot.core.Catalogs;
 import org.sunix.diderot.core.Confirm;
 import org.sunix.diderot.core.LockFile.LockedSkill;
 import org.sunix.diderot.core.Manifest;
@@ -18,6 +20,7 @@ import org.sunix.diderot.git.GitCli;
 import org.sunix.diderot.oci.OrasClient;
 
 import picocli.CommandLine.Command;
+import picocli.CommandLine.Mixin;
 import picocli.CommandLine.Model.CommandSpec;
 import picocli.CommandLine.Option;
 import picocli.CommandLine.Parameters;
@@ -29,11 +32,17 @@ import picocli.CommandLine.Spec;
 public class AddCommand implements Callable<Integer> {
 
     @Parameters(index = "0", paramLabel = "<source>",
-            description = "oci://<registry>/<repository> or git+<url>[#path-inside-repo].")
+            description = "oci://<registry>/<repository>, git+<url>[#path-inside-repo], or a skill from "
+                    + "the configured catalogs: <catalog>/<name>, or just <name> when only one catalog "
+                    + "has it (see `diderot search`).")
     String source;
 
+    @Mixin
+    CatalogCommand.ConfigFile catalogs;
+
     @Option(names = "--name",
-            description = "Skill name. Defaults to the last segment of the source.")
+            description = "Skill name. Defaults to the catalog's name for it, or else the last segment "
+                    + "of the source.")
     String name;
 
     @Option(names = "--version",
@@ -83,8 +92,16 @@ public class AddCommand implements Callable<Integer> {
                 throw new IllegalArgumentException(
                         "--pin-signer and --no-pin-signer contradict each other.");
             }
-            SourceRef ref = SourceRef.parse(source);
-            String skillName = name != null && !name.isBlank() ? name : inferName(ref);
+            // Anything that is not a source is a name to look up in the catalogs. What gets declared
+            // is the source the catalog gives for it, so diderot.yaml never depends on a catalog.
+            Catalogs.Skill listed = isSource(source) ? null : lookUp(source);
+            String declared = listed == null ? source : listed.source();
+            if (listed != null) {
+                out.printf("found %-20s %s%n", listed.qualifiedName(), declared);
+            }
+            SourceRef ref = SourceRef.parse(declared);
+            String skillName = name != null && !name.isBlank() ? name
+                    : listed != null ? listed.name() : inferName(ref);
 
             original = Files.isRegularFile(manifestPath) ? Files.readString(manifestPath) : "";
             ManifestEditor editor = ManifestEditor.of(original);
@@ -96,7 +113,7 @@ public class AddCommand implements Callable<Integer> {
 
             ManifestSkill skill = new ManifestSkill();
             skill.name = skillName;
-            skill.source = source;
+            skill.source = declared;
             // With no --version, write the default this kind of source actually uses. `HEAD` in an
             // oci:// entry resolves correctly - the resolver maps it to `latest` - and reads as git
             // vocabulary in a registry reference, so the manifest would mean one thing and say
@@ -118,7 +135,7 @@ public class AddCommand implements Callable<Integer> {
 
             // Then write the manifest, and put the file back exactly as it was if anything after
             // this fails rather than leaving a declaration nothing can resolve.
-            editor.add(skillName, source, skill.version, skill.signer);
+            editor.add(skillName, declared, skill.version, skill.signer);
             String text = editor.text();
             if (original.isEmpty()) {
                 // A manifest this command authored from nothing should say where skills go, rather
@@ -127,7 +144,7 @@ public class AddCommand implements Callable<Integer> {
                 text += "\ntargets: [" + String.join(", ", new Manifest().targets) + "]\n";
             }
             Files.writeString(manifestPath, text);
-            out.printf("added %-20s %s (%s%s)%n", skillName, source, skill.version,
+            out.printf("added %-20s %s (%s%s)%n", skillName, declared, skill.version,
                     skill.signer == null ? "" : ", signer pinned");
             workspace.putLockEntry(locked);
 
@@ -143,6 +160,22 @@ public class AddCommand implements Callable<Integer> {
             spec.commandLine().getErr().println("error: " + e.getMessage());
             return 1;
         }
+    }
+
+    private static boolean isSource(String argument) {
+        return argument.startsWith("oci://") || argument.startsWith("git+");
+    }
+
+    private Catalogs.Skill lookUp(String query) throws java.io.IOException {
+        CatalogConfig config = CatalogConfig.load(catalogs.path());
+        if (config.catalogs.isEmpty()) {
+            throw new IllegalArgumentException("'" + query + "' is not a source (oci://… or git+…), and"
+                    + " no catalogs are configured to look it up in.");
+        }
+        Catalogs.Listing listing = new Catalogs(new GitCli(GitCli.defaultCacheRoot())).list(config);
+        listing.problems().forEach(p -> spec.commandLine().getErr().printf(
+                "warning: catalog %s could not be read: %s%n", p.catalog(), p.message()));
+        return Catalogs.lookUp(listing, config, query);
     }
 
     /** `oci://ghcr.io/sunix/skills/making-of` and `git+https://…#skills/doc/making-of` both give `making-of`. */

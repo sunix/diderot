@@ -98,6 +98,38 @@ public final class Catalogs {
                 .toList();
     }
 
+    /**
+     * The skill {@code query} names: {@code <catalog>/<name>}, or a bare {@code <name>} that exactly
+     * one catalog offers. Anything else is refused with what would have matched, never guessed.
+     */
+    public static Skill lookUp(Listing listing, CatalogConfig config, String query) {
+        int slash = query.indexOf('/');
+        String catalog = slash < 0 ? null : query.substring(0, slash);
+        String name = slash < 0 ? query : query.substring(slash + 1);
+        if (catalog != null && config.find(catalog).isEmpty()) {
+            throw new IllegalArgumentException("No catalog named '" + catalog + "'. Configured: "
+                    + String.join(", ", config.catalogs.stream().map(c -> c.name).toList())
+                    + ". A source needs a scheme: oci://… or git+….");
+        }
+        List<Skill> matches = listing.skills().stream()
+                .filter(s -> s.name().equals(name) && (catalog == null || s.catalog().equals(catalog)))
+                .toList();
+        if (matches.size() == 1) {
+            return matches.get(0);
+        }
+        if (matches.isEmpty()) {
+            String unread = listing.problems().isEmpty() ? ""
+                    : " (" + String.join(", ", listing.problems().stream().map(Problem::catalog).toList())
+                            + " could not be read)";
+            throw new IllegalArgumentException("No skill named '" + name + "' in "
+                    + (catalog != null ? "catalog " + catalog : "the configured catalogs") + unread
+                    + ". `diderot search " + name + "` shows what they offer.");
+        }
+        throw new IllegalArgumentException("'" + name + "' is offered by several catalogs: "
+                + String.join(", ", matches.stream().map(Skill::qualifiedName).toList())
+                + ". Add one of them by its full name.");
+    }
+
     /** The registry prefix {@code diderot-catalog.yaml} declares, without scheme or trailing slash. */
     private String ociPrefix(Path repo, String commit, String prefix) throws IOException {
         if (!git.blobExists(repo, commit, prefix + DESCRIPTOR)) {
