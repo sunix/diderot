@@ -23,8 +23,9 @@ import picocli.CommandLine.Option;
 import picocli.CommandLine.Spec;
 
 @Command(name = "status", mixinStandardHelpOptions = true,
-        description = "Say which version of each skill is installed, and whether the installed copy still "
-                + "matches diderot.lock. Reads only the lock and the disk: no network.")
+        description = "Say, for each skill, the version diderot.yaml declares, the one diderot.lock pins and "
+                + "the one installed, and which command brings them back in line. Reads only those two "
+                + "files and the disk: no network.")
 public class StatusCommand implements Callable<Integer> {
 
     @Option(names = { "-C", "--directory" }, defaultValue = ".",
@@ -72,17 +73,20 @@ public class StatusCommand implements Callable<Integer> {
         for (SkillStatus status : statuses) {
             LockedSkill locked = status.locked();
             Map<String, Object> skill = new LinkedHashMap<>();
-            skill.put("name", locked.name);
+            skill.put("name", status.name());
             skill.put("state", status.state());
             skill.put("target", status.target());
             skill.put("path", status.path().toString());
-            skill.put("reference", status.reference());
-            skill.put("source", locked.source);
-            skill.put("tag", locked.tag);
-            skill.put("version", status.version());
-            skill.put("resolved", locked.resolved);
-            skill.put("digest", locked.digest);
-            if (locked.signer != null) {
+            // The three places a version lives, in the order a change travels through them.
+            skill.put("declared", status.declaredVersion());
+            skill.put("reference", locked == null ? null : status.reference());
+            skill.put("release", locked == null ? null : locked.release);
+            skill.put("installed", status.installed());
+            skill.put("source", locked != null ? locked.source : status.declared().source);
+            skill.put("tag", locked == null ? null : locked.tag);
+            skill.put("resolved", locked == null ? null : locked.resolved);
+            skill.put("digest", locked == null ? null : locked.digest);
+            if (locked != null && locked.signer != null) {
                 Map<String, Object> signer = new LinkedHashMap<>();
                 signer.put("identity", locked.signer.identity);
                 signer.put("issuer", locked.signer.issuer);
@@ -90,6 +94,7 @@ public class StatusCommand implements Callable<Integer> {
             } else {
                 skill.put("signer", null);
             }
+            skill.put("advice", status.advice());
             skills.add(skill);
         }
         Map<String, Object> root = new LinkedHashMap<>();
