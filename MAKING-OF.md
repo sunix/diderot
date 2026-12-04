@@ -95,3 +95,8 @@ chapter so each stays a readable size. Updated on request as the work progresses
     its own release notes; `--remote` shows what is newer. `latest` turned out to name no release,
     so the `version.txt` inside the artifact does; and `show --remote` found an ai-skills release
     nobody had published.
+14. [Three places a version lives](doc/making-of/14-three-places.md) — after 0.7.0, `status`
+    said `DRIFTED` for a skill that `update` had moved and `install` had not followed yet. It now
+    shows what diderot.yaml declares, what the lock pins and what is installed in separate columns.
+    The state names the next command, and `update` says when `install` is due. The lock records the
+    declared version and the release it pins.
