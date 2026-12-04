@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.8.0](https://github.com/sunix/diderot/compare/v0.7.0...v0.8.0) (2026-12-04)
+
+
+### Features
+
+* **status:** show what is declared, locked and installed, and say when to install ([f023ee3](https://github.com/sunix/diderot/commit/f023ee32a568468d3ad1b0ece267acbd0d4b58b2))
+
+
+### Documentation
+
+* **making-of:** part fourteen, three places a version lives ([e4d9b7c](https://github.com/sunix/diderot/commit/e4d9b7c73a6acd7f8043639ec3cbb37c8fcd9054))
+
 ## [0.7.0](https://github.com/sunix/diderot/compare/v0.6.0...v0.7.0) (2026-12-03)
 
 
