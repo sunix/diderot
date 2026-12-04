@@ -64,7 +64,7 @@ public class ShowCommand implements Callable<Integer> {
                     new GitCli(GitCli.defaultCacheRoot()),
                     new OrasClient(OrasClient.defaultCacheRoot()), out);
             List<SkillStatus> copies = workspace.inspect(targets).stream()
-                    .filter(s -> s.locked().name.equals(name))
+                    .filter(s -> s.name().equals(name) && s.locked() != null)
                     .toList();
             if (copies.isEmpty()) {
                 throw new IllegalArgumentException("No skill named '" + name + "' in diderot.lock."
@@ -78,8 +78,9 @@ public class ShowCommand implements Callable<Integer> {
             out.printf("%sdeclared   %s → %s%n", INDENT,
                     declared == null ? "(no longer in diderot.yaml)" : declared.version, resolvedVersion(locked));
             for (SkillStatus copy : copies) {
-                out.printf("%sinstalled  %s (%s %s)%n", INDENT, copy.path(), shortDigest(locked.digest),
-                        "MISSING".equals(copy.state()) ? "MISSING, run `diderot install`" : copy.state());
+                out.printf("%sinstalled  %s (%s)%n", INDENT, copy.path(), copy.ok()
+                        ? shortDigest(locked.digest) + " ok"
+                        : copy.state() + (copy.installed() == null ? "" : ", " + copy.installed() + " on disk"));
             }
             if (locked.signer != null) {
                 out.printf("%ssigned by  %s%n", INDENT, locked.signer.identity);
@@ -88,12 +89,18 @@ public class ShowCommand implements Callable<Integer> {
                 out.printf("%ssigner     none pinned%n", INDENT);
             }
 
+            List<String> advice = copies.stream().map(SkillStatus::advice).filter(a -> a != null).distinct().toList();
+            if (!advice.isEmpty()) {
+                out.println();
+                advice.forEach(out::println);
+            }
+
             Path installed = copies.stream().filter(c -> !"MISSING".equals(c.state()))
                     .map(c -> directory.toAbsolutePath().normalize().resolve(c.path()))
                     .findFirst().orElse(null);
             out.println();
             if (installed == null) {
-                out.println("Not installed, so there is nothing to read offline: run `diderot install`.");
+                out.println("Not installed, so there is nothing to read offline.");
             } else {
                 String description = description(installed);
                 out.println(description.isEmpty() ? "(SKILL.md has no description)" : wrap(description));
@@ -102,7 +109,7 @@ public class ShowCommand implements Callable<Integer> {
                     out.println();
                     out.println("No release notes: the skill carries no CHANGELOG.md in release-please's format.");
                 } else {
-                    List<Release> shown = all ? releases : ownRelease(releases, first.version());
+                    List<Release> shown = all ? releases : ownRelease(releases, first.installed());
                     out.println();
                     print(out, shown);
                 }
@@ -115,7 +122,7 @@ public class ShowCommand implements Callable<Integer> {
                     out.printf("available  %s%n", String.join(", ", latest.releases()));
                 }
                 List<Release> newer = latest.changelog() == null ? List.of()
-                        : Changelog.newerThan(Changelog.parse(latest.changelog()), first.version());
+                        : Changelog.newerThan(Changelog.parse(latest.changelog()), first.installed());
                 out.printf("newest     %s%s%n", latest.reference(),
                         newer.isEmpty() ? ", nothing newer in its release notes" : "");
                 if (!newer.isEmpty()) {

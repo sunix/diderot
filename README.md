@@ -37,10 +37,13 @@ lockfileVersion: 1
 skills:
 - name: making-of
   source: git+https://github.com/sunix/ai-skills#skills/documentation/making-of
+  declared: main                # what diderot.yaml asked for when this was written
   resolved: 64358bc5644155d4513bf17e421119fc6eec9127
+  release: 1.4.0                # the version.txt in the locked content, when the skill has one
   digest: tree:0f755a27d65b67d80d6d1ee2ed0d8a7963fa8f23
 - name: release-please
   source: oci://ghcr.io/sunix/skills/release-please
+  declared: ^1.0.0
   resolved: sha256:f1ecb79525a464d5afe7aa5b2ea9a548221a8d73247756127dc5b3ffe23f6771
   tag: 1.2.0                    # what "^1.0.0" resolved to, for humans; the digest is the authority
   digest: tree:d87753e53a07325bdeb60f35fb45b929ae4c6b33
@@ -51,19 +54,44 @@ of what landed on disk (diderot re-computes git tree SHAs in pure Java, no `.git
 There is **no transformation step**: skills are already in the format agents read (`SKILL.md`
 folders), so install materializes the locked tree byte for byte — which is precisely what makes
 digest verification possible.
-`diderot status` uses the same hashing to report `ok` / `DRIFTED` / `MISSING` per skill, with
-the version installed — re-running `install` repairs drift. Git sources require the `git` binary
-on the PATH.
+A version lives in three places, and they move one command at a time: you edit `diderot.yaml`,
+`diderot update` writes `diderot.lock` (and only that file), `diderot install` puts what the lock
+pins on disk. `diderot status` shows the three side by side, using the same hashing to compare the
+disk with the lock, and says which command brings them back in line. Git sources require the `git`
+binary on the PATH.
 
 ```console
+$ diderot update
+locked making-of            ghcr.io/sunix/skills/making-of:latest@sha256:1fdad9bdcb45 (tree:f42ce63985a4d6652034c3b5f836b0ca206d9864, signer ok)
+wrote diderot.lock
+not installed yet: making-of 1.4.0 → 1.5.0: run `diderot install`.
 $ diderot status
-ok       making-of            ghcr.io/sunix/skills/making-of:latest (1.4.0)   .claude/skills/making-of
-ok       lint                 https://github.com/foo/tools#lint@58abd575e5a3  .claude/skills/lint
+STATE     SKILL      DECLARED  LOCKED                                         INSTALLED  PATH
+OUTDATED  making-of  latest    ghcr.io/sunix/skills/making-of:latest (1.5.0)  1.4.0      .claude/skills/making-of
+
+making-of: diderot.lock pins 1.5.0, .claude/skills/making-of still holds 1.4.0: run `diderot install`.
+$ diderot install
+installed making-of            -> .claude/skills/making-of (tree:f42ce63985a4d6652034c3b5f836b0ca206d9864 verified)
+$ diderot status
+STATE  SKILL      DECLARED  LOCKED                                         INSTALLED  PATH
+ok     making-of  latest    ghcr.io/sunix/skills/making-of:latest (1.5.0)  1.5.0      .claude/skills/making-of
 ```
 
-A registry skill shows its tag, a git skill its commit; when the tag doesn't name a release, the
-`version.txt` the skill carries says which one it is. `status --json` gives the same facts with the
-digest and the pinned signer, for scripts and agents.
+`LOCKED` shows a registry skill's tag, a git skill's commit, and the release from the `version.txt`
+the skill carries when the tag doesn't name one; `INSTALLED` reads the same file on disk. The state
+names the first step that does not hold:
+
+| State | Meaning | Fix |
+|---|---|---|
+| `ok` | the disk holds exactly what the lock pins | — |
+| `UNLOCKED` | `diderot.yaml` declares the skill, or another version of it, and the lock was not rewritten since | `update`, then `install` |
+| `UNDECLARED` | the lock pins a skill `diderot.yaml` no longer has | `update` |
+| `MISSING` | locked, not on disk | `install` |
+| `OUTDATED` | the lock pins another release than the one on disk, usually after an `update` | `install` |
+| `DRIFTED` | same release, other bytes: the installed copy was edited | `install` (discards the edits) |
+
+`status --json` gives the same facts with the digest, the pinned signer and the advice, for scripts
+and agents.
 
 `diderot show <name>` is the detail behind one line: what was declared and what it resolved to,
 who signed it, the description from its `SKILL.md` and its own release notes from `CHANGELOG.md`,
@@ -241,7 +269,7 @@ Then, Helm-style:
 | `diderot remove <name>` | — | undeclare it, unpin it, and delete the installed copies |
 | `diderot update` | `helm dependency update` | resolve constraints, fetch, (re)write `diderot.lock` |
 | `diderot install` | `helm dependency build` | install exactly what the lock pins (by digest) |
-| `diderot status [--json]` | — | which version of each skill is installed, and any drift from the lock |
+| `diderot status [--json]` | — | per skill, the version declared, locked and installed, and the command that reconciles them |
 | `diderot show <name> [--remote]` | `helm show chart` | what a skill is: version, signer, description, release notes |
 | `diderot push <dir> <oci-ref>` | `helm push` | package a skill and push it to an OCI registry |
 | `diderot search [term]` | `helm search repo` | find skills in the configured catalogs |

@@ -95,6 +95,40 @@ class WorkspaceEndToEndTest {
         assertEquals(0, workspace.status(null), "reinstalling from the lock repairs the drift");
     }
 
+    /**
+     * `update` writes only the lock. A user who reads `status` next sees the disk lag behind and
+     * wonders what broke, so `update` says it itself, with the releases on each side.
+     */
+    @Test
+    void updateSaysWhatIsNotInstalledYet() throws Exception {
+        Path skill = upstream.resolve("skills/documentation/making-of");
+        Files.writeString(skill.resolve("version.txt"), "1.4.0\n");
+        Git.run(upstream, "git", "add", "-A");
+        Git.run(upstream, "git", "commit", "-q", "-m", "release 1.4.0");
+
+        LockFile lock = workspace.update();
+        assertEquals("1.4.0", lock.skills.get(0).release, "the lock records the release it pins");
+        assertEquals("main", lock.skills.get(0).declared, "and the version diderot.yaml asked for");
+        assertTrue(output.toString().endsWith(
+                "not installed yet: making-of not installed → 1.4.0: run `diderot install`.\n"),
+                output.toString());
+
+        workspace.install(null);
+        Files.writeString(skill.resolve("version.txt"), "1.5.0\n");
+        Git.run(upstream, "git", "commit", "-q", "-am", "release 1.5.0");
+        output.getBuffer().setLength(0);
+        workspace.update();
+        assertTrue(output.toString().endsWith(
+                "not installed yet: making-of 1.4.0 → 1.5.0: run `diderot install`.\n"),
+                output.toString());
+
+        workspace.install(null);
+        output.getBuffer().setLength(0);
+        workspace.update();
+        assertTrue(output.toString().endsWith("wrote diderot.lock\n"),
+                "nothing to say when the disk already holds what the lock pins: " + output);
+    }
+
     @Test
     void lockPinsTheCommitEvenWhenTheBranchMovesOn() throws Exception {
         LockFile first = workspace.update();

@@ -9,7 +9,10 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.LinkedHashSet;
 import java.util.Optional;
+import java.util.Set;
+import java.util.TreeSet;
 
 import org.sunix.diderot.core.LockFile.LockedSkill;
 import org.sunix.diderot.core.Manifest.ManifestSkill;
@@ -101,7 +104,29 @@ public class Workspace {
         lock.skills.sort(Comparator.comparing(s -> s.name));
         Yaml.write(lockPath(), lock);
         out.println("wrote " + lockPath().getFileName());
+        remindToInstall();
         return lock;
+    }
+
+    /**
+     * After {@code update}, says which skills the new lock pins but the disk does not hold yet.
+     * {@code update} only writes diderot.lock; without this line, the next {@code status} is the
+     * first place that tells, and it reads as if something had gone wrong.
+     */
+    private void remindToInstall() throws IOException {
+        Set<String> pending = new LinkedHashSet<>();
+        for (SkillStatus status : inspect(null)) {
+            if (status.ok() || status.locked() == null) {
+                continue;
+            }
+            String from = "MISSING".equals(status.state()) ? "not installed"
+                    : status.installed() != null ? status.installed() : "another copy";
+            pending.add(status.name() + " " + from + " → " + status.lockedVersion());
+        }
+        if (!pending.isEmpty()) {
+            out.println("not installed yet: " + String.join(", ", pending)
+                    + ": run `diderot install`.");
+        }
     }
 
     /** Install exactly what the lockfile pins, verifying content digests after extraction. */
@@ -150,7 +175,11 @@ public class Workspace {
         LockedSkill locked = new LockedSkill();
         locked.name = skill.name;
         locked.source = skill.source;
+        locked.declared = skill.version;
         locked.resolved = commit;
+        String versionTxt = ref.path().isEmpty() ? "version.txt" : ref.path() + "/version.txt";
+        locked.release = git.blobExists(repo, commit, versionTxt)
+                ? release(git.readFile(repo, commit, versionTxt)) : null;
         locked.digest = "tree:" + git.treeSha(repo, commit, ref.path());
         return locked;
     }
@@ -173,8 +202,10 @@ public class Workspace {
         LockedSkill locked = new LockedSkill();
         locked.name = skill.name;
         locked.source = skill.source;
+        locked.declared = skill.version;
         locked.resolved = digest;
         locked.tag = tag;
+        locked.release = releaseOf(content);
         locked.digest = "tree:" + GitTreeHasher.treeSha(content);
         locked.signer = trustSigner(skill, unpinned, ref.url(), digest, content);
         return locked;
@@ -498,22 +529,58 @@ public class Workspace {
         return Files.isRegularFile(lockPath()) ? readLock() : new LockFile();
     }
 
-    /** One locked skill in one agent directory, and whether what is there matches the lock. */
-    public record SkillStatus(LockedSkill locked, String target, Path path, String state, String version) {
+    /**
+     * One skill in one agent directory, seen at the three places a version lives: what diderot.yaml
+     * declares, what diderot.lock pins, and what the directory holds. {@code declared} is null when
+     * the skill is only in the lock, {@code locked} when it is only in diderot.yaml.
+     * {@code installed} is the release the copy on disk says it is, from its {@code version.txt}.
+     *
+     * <p>The state names the first of those steps that does not hold, because that is the command
+     * to run: {@code UNLOCKED} or {@code UNDECLARED} (diderot.yaml and diderot.lock disagree:
+     * {@code update}), then {@code MISSING}, {@code OUTDATED} (the lock moved to another release,
+     * the disk did not follow: {@code install}) and {@code DRIFTED} (same release, other bytes: the
+     * copy was edited; {@code install} puts the locked one back).
+     */
+    public record SkillStatus(String name, ManifestSkill declared, LockedSkill locked, String target, Path path,
+            String state, String installed) {
         public boolean ok() {
             return "ok".equals(state);
         }
 
-        /**
-         * The reference, followed by the release it is when the reference doesn't say:
-         * {@code making-of:latest (1.4.0)}, {@code ai-skills#…@cff3dfc31824 (1.4.0)}.
-         */
-        public String described() {
-            return version == null || version.equals(locked.tag) ? reference() : reference() + " (" + version + ")";
+        /** The version as diderot.yaml writes it, with a registry's implicit default spelled out. */
+        public String declaredVersion() {
+            if (declared == null) {
+                return null;
+            }
+            boolean implicit = declared.version == null || declared.version.isBlank() || "HEAD".equals(declared.version);
+            return implicit && SourceRef.parse(declared.source).kind() == SourceRef.Kind.OCI ? "latest" : declared.version;
         }
 
         /**
-         * Which version is installed, in the words {@code update} prints in its {@code locked} line:
+         * The release the lock pins, or the tag or commit when it names no release. A lock written
+         * before it recorded releases borrows the installed one, but only when the bytes on disk are
+         * the locked ones.
+         */
+        public String lockedVersion() {
+            String release = locked.release != null ? locked.release : ok() ? installed : null;
+            if (release != null) {
+                return release;
+            }
+            return locked.tag != null ? locked.tag : shortSha(locked.resolved);
+        }
+
+        /**
+         * What diderot.lock pins, followed by its release when the reference doesn't say:
+         * {@code making-of:latest (1.5.0)}, {@code ai-skills#…@cff3dfc31824 (1.4.0)}.
+         */
+        public String described() {
+            String release = lockedVersion();
+            return release.equals(locked.tag) || release.equals(shortSha(locked.resolved))
+                    ? reference() : reference() + " (" + release + ")";
+        }
+
+        /**
+         * Which version is locked, in the words {@code update} prints in its {@code locked} line:
          * a registry reference with the tag it resolved, or a git URL at the commit it resolved. The
          * two kinds look different on purpose: a tag names a release, a commit only a point in a
          * branch.
@@ -524,29 +591,80 @@ public class Workspace {
                     ? ref.url() + ":" + (locked.tag == null ? "?" : locked.tag)
                     : ref.url() + (ref.path().isEmpty() ? "" : "#" + ref.path()) + "@" + shortSha(locked.resolved);
         }
+
+        /** The one sentence {@code status} prints under its table for this line: what is wrong, and what fixes it. */
+        public String advice() {
+            return switch (state) {
+                case "UNLOCKED" -> locked == null
+                        ? name + " is in diderot.yaml but not in diderot.lock: run `diderot update`, then `diderot install`."
+                        : name + ": diderot.yaml asks for " + declaredChange()
+                                + " since diderot.lock was written: run `diderot update`, then `diderot install`.";
+                case "UNDECLARED" -> name + " is in diderot.lock but no longer in diderot.yaml:"
+                        + " `diderot update` drops it from the lock.";
+                case "MISSING" -> name + ": diderot.lock pins " + lockedVersion() + ", nothing is installed in "
+                        + path + ": run `diderot install`.";
+                case "OUTDATED" -> name + ": diderot.lock pins " + lockedVersion() + ", " + path + " still holds "
+                        + installed + ": run `diderot install`.";
+                // Same release on both sides: the bytes can only have been edited in place. Without
+                // a release to compare (a git skill with no version.txt, a lock older than 0.8.0),
+                // the lock may as well have moved: say both rather than guess.
+                case "DRIFTED" -> locked.release != null && locked.release.equals(installed)
+                        ? name + ": " + path + " was changed after it was installed:"
+                                + " `diderot install` puts the locked copy back, discarding those changes."
+                        : name + ": " + path + " is not what diderot.lock pins (edited, or locked again since"
+                                + " `diderot install`): `diderot install` puts the locked copy back.";
+                default -> null;
+            };
+        }
+
+        private String declaredChange() {
+            return locked.source.equals(declared.source)
+                    ? "version " + declaredVersion() + " instead of " + locked.declared
+                    : declared.source + " instead of " + locked.source;
+        }
     }
 
     /**
-     * Every locked skill in every target directory, compared with the lock. Reads only the lock and
-     * the disk: {@code status} is part of the half of diderot that works offline.
+     * Every skill of diderot.yaml and diderot.lock in every target directory: what is declared,
+     * what is locked, what is on disk. Reads only those two files and the disk: {@code status} is
+     * part of the half of diderot that works offline.
      */
     public List<SkillStatus> inspect(List<String> targetOverrides) throws IOException {
         LockFile lock = readLock();
+        Manifest manifest = readManifest();
         List<TargetLayout> targets = resolveTargets(targetOverrides);
+        Map<String, ManifestSkill> declared = new LinkedHashMap<>();
+        manifest.skills.forEach(s -> declared.put(s.name, s));
+        Map<String, LockedSkill> locked = new LinkedHashMap<>();
+        lock.skills.forEach(s -> locked.put(s.name, s));
+        Set<String> names = new TreeSet<>(locked.keySet());
+        names.addAll(declared.keySet());
+
         List<SkillStatus> statuses = new ArrayList<>();
-        for (LockedSkill skill : lock.skills) {
+        for (String name : names) {
+            ManifestSkill wanted = declared.get(name);
+            LockedSkill pinned = locked.get(name);
             for (TargetLayout target : targets) {
-                Path dest = target.skillsDir(root).resolve(skill.name);
+                Path dest = target.skillsDir(root).resolve(name);
+                boolean onDisk = Files.isDirectory(dest);
                 String state;
-                if (!Files.isDirectory(dest)) {
+                if (pinned == null || wanted != null && (!wanted.source.equals(pinned.source)
+                        || pinned.declared != null && !pinned.declared.equals(wanted.version))) {
+                    state = "UNLOCKED";
+                } else if (wanted == null) {
+                    state = "UNDECLARED";
+                } else if (!onDisk) {
                     state = "MISSING";
-                } else if (("tree:" + GitTreeHasher.treeSha(dest)).equals(skill.digest)) {
+                } else if (("tree:" + GitTreeHasher.treeSha(dest)).equals(pinned.digest)) {
                     state = "ok";
+                } else if (pinned.release != null && releaseOf(dest) != null
+                        && !pinned.release.equals(releaseOf(dest))) {
+                    state = "OUTDATED";
                 } else {
                     state = "DRIFTED";
                 }
-                statuses.add(new SkillStatus(skill, target.name().toLowerCase(java.util.Locale.ROOT),
-                        root.relativize(dest), state, releaseOf(dest)));
+                statuses.add(new SkillStatus(name, wanted, pinned, target.name().toLowerCase(java.util.Locale.ROOT),
+                        root.relativize(dest), state, onDisk ? releaseOf(dest) : null));
             }
         }
         return statuses;
@@ -558,24 +676,54 @@ public class Workspace {
      * {@code latest}, or a git branch, says nothing about which release was installed; this file
      * does, offline. Null when there is no such file, or it holds something other than a version.
      */
-    private static String releaseOf(Path installed) throws IOException {
-        Path file = installed.resolve("version.txt");
-        if (!Files.isRegularFile(file)) {
-            return null;
-        }
-        String text = Files.readString(file).strip();
+    private static String releaseOf(Path dir) throws IOException {
+        Path file = dir.resolve("version.txt");
+        return Files.isRegularFile(file) ? release(Files.readString(file)) : null;
+    }
+
+    private static String release(String versionTxt) {
+        String text = versionTxt.strip();
         return text.matches("\\d+\\.\\d+\\.\\d+([-+][0-9A-Za-z.+-]*)?") ? text : null;
     }
 
-    /** Prints one line per skill and target, with the version installed; returns the number of problems. */
+    /**
+     * Prints one line per skill and target, with a column for each place a version lives, then one
+     * sentence per problem saying which command fixes it. Returns the number of problems.
+     */
     public int status(List<String> targetOverrides) throws IOException {
         List<SkillStatus> statuses = inspect(targetOverrides);
-        // The reference column is as wide as its longest entry, never cut: a version that has to be
-        // guessed from a truncated reference is the question this column exists to answer.
-        int width = statuses.stream().mapToInt(s -> s.described().length()).max().orElse(0);
-        for (SkillStatus status : statuses) {
-            out.printf("%-8s %-20s %-" + width + "s  %s%n", status.state(), status.locked().name,
-                    status.described(), status.path());
+        List<String[]> rows = new ArrayList<>();
+        rows.add(new String[] { "STATE", "SKILL", "DECLARED", "LOCKED", "INSTALLED", "PATH" });
+        for (SkillStatus s : statuses) {
+            String installed = "MISSING".equals(s.state()) ? "none"
+                    : s.installed() != null ? s.installed()
+                    : !Files.isDirectory(root.resolve(s.path())) ? "none"
+                    : s.ok() ? "as locked" : "?";
+            rows.add(new String[] { s.state(), s.name(),
+                    s.declared() == null ? "-" : s.declaredVersion(),
+                    s.locked() == null ? "-" : s.described(),
+                    installed, s.path().toString() });
+        }
+        // Every column is as wide as its longest entry, never cut: a version that has to be guessed
+        // from a truncated reference is the question this command exists to answer.
+        int[] widths = new int[rows.get(0).length];
+        for (String[] row : rows) {
+            for (int i = 0; i < row.length; i++) {
+                widths[i] = Math.max(widths[i], row[i].length());
+            }
+        }
+        for (String[] row : rows) {
+            StringBuilder line = new StringBuilder();
+            for (int i = 0; i < row.length; i++) {
+                line.append(i == row.length - 1 ? row[i] : String.format("%-" + widths[i] + "s  ", row[i]));
+            }
+            out.println(line);
+        }
+        Set<String> advice = new LinkedHashSet<>();
+        statuses.stream().map(SkillStatus::advice).filter(java.util.Objects::nonNull).forEach(advice::add);
+        if (!advice.isEmpty()) {
+            out.println();
+            advice.forEach(out::println);
         }
         return (int) statuses.stream().filter(s -> !s.ok()).count();
     }

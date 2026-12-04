@@ -147,10 +147,13 @@ class ShowCommandTest {
 
         assertEquals(0, run(project, "making-of"), err.toString());
 
-        assertEquals(true, out.toString().contains("installed  .claude/skills/making-of (tree:"), out.toString());
-        assertEquals(true, out.toString().contains("… MISSING, run `diderot install`)\n"), out.toString());
-        assertEquals(true, out.toString().endsWith(
-                "\nNot installed, so there is nothing to read offline: run `diderot install`.\n"), out.toString());
+        assertEquals(true, out.toString().contains("installed  .claude/skills/making-of (MISSING)\n"), out.toString());
+        assertEquals(true, out.toString().endsWith("""
+
+                making-of: diderot.lock pins latest, nothing is installed in .claude/skills/making-of: run `diderot install`.
+
+                Not installed, so there is nothing to read offline.
+                """), out.toString());
     }
 
     @Test
