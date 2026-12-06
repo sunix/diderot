@@ -111,3 +111,9 @@ chapter so each stays a readable size. Updated on request as the work progresses
     one. After `update` and `push`, a check at most once a day (failures cached too) says when a
     newer diderot exists. Where `DIDEROT_INSTALL_DIR` has to sit in a pipe, a version Quarkus
     won't let you fake, and the native path left for CI to prove.
+17. [Rehearsing the demo](doc/making-of/17-rehearsing-the-demo.md) — Sun's demo-magic script run
+    for the first time on a real machine: a version gate that believed 0.8.0 had `install
+    <source>`, a `--version` read across three lines, a `bat` fallback that lost its variable. A
+    0.9.0 release in the middle, part 16's native receipt proven with the real one-liner, an
+    asciinema recording that starts on the demo and is read without a terminal, the signer question
+    asked live instead of `-y`, and the presenter's git identity set off screen.
