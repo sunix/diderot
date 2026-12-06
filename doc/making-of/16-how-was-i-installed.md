@@ -262,12 +262,23 @@ The first real notice will appear when 0.9.0 is released.
 
 ## What isn't proven yet
 
-**The native receipt path.** Only a native binary reads the receipt, through
+**The native receipt path, half of it.** Only a native binary reads the receipt, through
 `ProcessHandle.current().info().command()` and the `org.graalvm.nativeimage.imagecode` property.
 The native build ran out of resources on this machine twice, so I opened
-[#83](https://github.com/sunix/diderot/pull/83) and left it to CI. The `native-smoke` check proves
-the image builds and `--version` runs. It doesn't prove the receipt is believed: that takes a real
-`curl … | sh` of the first release that has this code, followed by `diderot --version`.
+[#83](https://github.com/sunix/diderot/pull/83) and left it to CI. CI's `native-smoke` job builds
+the image and runs `--version` on it, and its log answers the first half of the question:
+
+```console
+$ target/diderot-*-runner --version
+diderot 0.8.0
+native binary, with no record of how it was installed
+upgrade: download it from https://github.com/sunix/diderot/releases/latest, or reinstall with the one-liner in the README
+```
+
+The binary knows it is native: in the jar the same line said *running from a jar*. The runner has
+no receipt, so `NATIVE_UNKNOWN` is the right answer there. The other half is a receipt actually
+believed, through `ProcessHandle` inside a native image. That takes a real `curl … | sh` of the
+first release with this code, followed by `diderot --version`.
 
 **Homebrew and Nix** ([#77](https://github.com/sunix/diderot/issues/77)) don't exist yet. When they
 do, their formula or flake will set the same kind of marker at build time, and `Installation`
