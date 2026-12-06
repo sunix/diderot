@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.9.0](https://github.com/sunix/diderot/compare/v0.8.0...v0.9.0) (2026-12-06)
+
+
+### Features
+
+* each installation records how it was installed, and diderot says when to upgrade ([2ff983c](https://github.com/sunix/diderot/commit/2ff983c0cb1d50da23968a4cfc82f41ddb02e1b1)), closes [#79](https://github.com/sunix/diderot/issues/79) [#35](https://github.com/sunix/diderot/issues/35)
+* **install:** install &lt;source&gt; adds the skill, then installs only that one ([c09a0c9](https://github.com/sunix/diderot/commit/c09a0c9ea69c8243ca8a285c512b885bc798929e)), closes [#80](https://github.com/sunix/diderot/issues/80)
+
+
+### Documentation
+
+* **making-of:** part 15, install what I name ([623f9b8](https://github.com/sunix/diderot/commit/623f9b807b64e745625f1c6710009db1b2cdb368))
+* **making-of:** part 16, how was I installed? ([201fd20](https://github.com/sunix/diderot/commit/201fd202ff852cfef831765c95633228c0ae5cd7))
+* **making-of:** part 16, what native-smoke proved ([b4a158d](https://github.com/sunix/diderot/commit/b4a158d82930a91f7eeeee4321b328c1c0ff0692))
+* **readme:** put Install first, right after the intro ([24714aa](https://github.com/sunix/diderot/commit/24714aaeab214106dd34bea8628d1e8921de761b)), closes [#78](https://github.com/sunix/diderot/issues/78)
+
 ## [0.8.0](https://github.com/sunix/diderot/compare/v0.7.0...v0.8.0) (2026-12-04)
 
 
