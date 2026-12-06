@@ -4,7 +4,43 @@
 
 Named after Diderot's *Encyclopédie* — the "Dictionnaire raisonné des sciences, des arts et **des métiers**": a registry of skills, meant to be distributed.
 
-> ⚠️ **Early development, but usable.** `v0.1.0` is out: git and OCI registry sources work end to end (`push` / `update` / `install` / `status`), installable in one line — no compiling required (see below). Signature verification is built but held back so this MVP could ship first. Watch [MAKING-OF.md](MAKING-OF.md) for the story as it unfolds.
+> ⚠️ **Early development, but usable.** `v0.1.0` is out: git and OCI registry sources work end to end (`push` / `update` / `install` / `status`), installable in one line — no compiling required (see [Install](#install)). Signature verification is built but held back so this MVP could ship first. Watch [MAKING-OF.md](MAKING-OF.md) for the story as it unfolds.
+
+## Install
+
+One line, and it picks the binary for your platform, verifies its SHA-256 checksum, and
+refuses to install anything that doesn't match:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/sunix/diderot/main/install.sh | sh
+```
+
+Installs to `~/.local/bin` by default; override with `DIDEROT_INSTALL_DIR`, and pin a
+version with `DIDEROT_VERSION=v0.1.0`. Native binaries are published for Linux and macOS
+(x86_64 and aarch64) and Windows (x86_64).
+
+Already have [JBang](https://www.jbang.dev/)? It can install `diderot` as a real command,
+resolving the catalog and the release jar for you — no download step, and it picks a
+suitable JDK if yours is older than 21:
+
+```bash
+jbang app install diderot@sunix
+diderot --help
+```
+
+Or run it without installing anything at all:
+
+```bash
+jbang diderot@sunix --help
+```
+
+(Both resolve [`sunix/jbang-catalog`](https://github.com/sunix/jbang-catalog);
+`diderot@sunix/diderot` works too, reading this repository's own `jbang-catalog.json`.)
+
+Or grab a binary by hand from the [releases
+page](https://github.com/sunix/diderot/releases) — every asset ships a `.sha256`
+alongside it. On any platform without a native binary, the portable `diderot.jar` from
+the same release runs anywhere with Java 21+ (`java -jar diderot.jar --help`).
 
 ## Why
 
@@ -274,42 +310,6 @@ Then, Helm-style:
 | `diderot push <dir> <oci-ref>` | `helm push` | package a skill and push it to an OCI registry |
 | `diderot search [term]` | `helm search repo` | find skills in the configured catalogs |
 | `diderot catalog list\|add\|remove` | `helm repo list\|add\|remove` | manage the catalogs, per user |
-
-## Install
-
-One line, and it picks the binary for your platform, verifies its SHA-256 checksum, and
-refuses to install anything that doesn't match:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/sunix/diderot/main/install.sh | sh
-```
-
-Installs to `~/.local/bin` by default; override with `DIDEROT_INSTALL_DIR`, and pin a
-version with `DIDEROT_VERSION=v0.1.0`. Native binaries are published for Linux and macOS
-(x86_64 and aarch64) and Windows (x86_64).
-
-Already have [JBang](https://www.jbang.dev/)? It can install `diderot` as a real command,
-resolving the catalog and the release jar for you — no download step, and it picks a
-suitable JDK if yours is older than 21:
-
-```bash
-jbang app install diderot@sunix
-diderot --help
-```
-
-Or run it without installing anything at all:
-
-```bash
-jbang diderot@sunix --help
-```
-
-(Both resolve [`sunix/jbang-catalog`](https://github.com/sunix/jbang-catalog);
-`diderot@sunix/diderot` works too, reading this repository's own `jbang-catalog.json`.)
-
-Or grab a binary by hand from the [releases
-page](https://github.com/sunix/diderot/releases) — every asset ships a `.sha256`
-alongside it. On any platform without a native binary, the portable `diderot.jar` from
-the same release runs anywhere with Java 21+ (`java -jar diderot.jar --help`).
 
 ## Roadmap
 
