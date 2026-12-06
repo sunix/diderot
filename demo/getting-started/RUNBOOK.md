@@ -21,7 +21,7 @@
 
 1. Install / upgrade **diderot** (`install.sh`).
 2. Create **hello-diderot** — empty git repo.
-3. `catalog list` → `search making-of` → `install making-of -y`.
+3. `catalog list` → `search making-of` → `install making-of`: diderot shows who signed it and asks to trust them; answer `y`.
 4. `bat diderot.yaml`, lockfile, `status`, browse `.claude/skills/making-of/`.
 5. **Copy-paste prompt** (shown on screen) → **Claude Code** terminal.
 6. Walk through created files; **`bat MAKING-OF.md`** highlight.
@@ -29,7 +29,7 @@
 ## Claude Code prompt (on screen for copy-paste)
 
 ```text
-create me a java hello world app that display Hello Diderot and use the skill //making-of
+create me a java hello world app that display Hello Diderot and use the skill /making-of
 ```
 
 Presenter runs `claude` from `hello-diderot`, pastes the prompt, lets the agent work.
@@ -55,6 +55,6 @@ DEMO_SKIP_INSTALL=1 DEMO_FRESH=0 DEMO_SKIP_CLAUDE=1 DEMO_SKIP_PAUSES=1 \
 | Symptom | Check |
 |---------|--------|
 | `install making-of` unknown arg | diderot **≥ 0.8** (`install` with skill name); re-run `install.sh` |
-| Signer prompt | add `-y` / `--yes` (script default) |
+| Signer prompt | answered live by default; `DEMO_INSTALL_YES=-y` skips it (rehearsal without a terminal) |
 | OCI / ghcr | network; `docker login ghcr.io` rarely needed for public pulls |
 | `claude` not found | install Claude Code CLI or `DEMO_SKIP_CLAUDE=1` |
