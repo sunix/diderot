@@ -114,6 +114,10 @@ demo_prepare_hello_diderot_repo() {
 	fi
 	mkdir -p "$DEMO_WORK"
 	git -C "$DEMO_WORK" init -q
+	# Off screen: commits Claude makes during the demo carry the presenter's identity, set in this
+	# repository only, whatever the machine's global git config says.
+	git -C "$DEMO_WORK" config user.name "${DEMO_GIT_NAME:-Sun Tan}"
+	git -C "$DEMO_WORK" config user.email "${DEMO_GIT_EMAIL:-sunix@sunix.org}"
 	export DEMO_WORK DEMO_REPO_NAME DEMO_PARENT
 }
 
