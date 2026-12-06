@@ -12,7 +12,9 @@ demo_session_prerequisite_checks
 demo_session_magic_setup
 demo_prepare_hello_diderot_repo
 
-DIDEROT_INSTALL_YES="${DEMO_INSTALL_YES-"-y"}"
+# No -y by default: diderot shows who signed the skill and asks to trust them, live.
+# DEMO_INSTALL_YES=-y skips the question (a rehearsal without a terminal).
+DIDEROT_INSTALL_YES="${DEMO_INSTALL_YES-}"
 CLAUDE_CMD=${DEMO_CLAUDE_CMD:-claude}
 SKILL_NAME=${DEMO_SKILL_NAME:-making-of}
 
@@ -80,7 +82,7 @@ pe "ls -la"
 pei "# Java sources the agent added (paths vary — show whatever exists)"
 pe 'for f in $(find . -name "*.java" ! -path "./.git/*" 2>/dev/null | sort); do bat "$f"; done'
 
-pei "# The making-of journal — the skill //making-of is supposed to produce this"
+pei "# The making-of journal — the skill /making-of is supposed to produce this"
 if [[ -f "$DEMO_WORK/MAKING-OF.md" ]]; then
 	pe "bat MAKING-OF.md"
 else

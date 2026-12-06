@@ -26,6 +26,7 @@ Presenter runbook: [`getting-started/RUNBOOK.md`](getting-started/RUNBOOK.md).
 | `DEMO_SKIP_INSTALL=1` | Skip `install.sh` |
 | `DEMO_SKIP_CLAUDE=1` | Skip launching `claude` |
 | `DEMO_USE_RELEASE_INSTALL=1` | `curl \| sh` even when developing in this repo |
+| `DEMO_INSTALL_YES=-y` | Trust the skill's signer without asking (default: diderot asks) |
 | `DIDEROT_BIN` | Override `diderot` executable |
 
 ## Helpers

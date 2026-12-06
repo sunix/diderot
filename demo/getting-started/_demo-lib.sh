@@ -45,11 +45,11 @@ demo_run_install_skill_lines() {
 	local ver
 	ver=$(demo_diderot_version "$DIDEROT")
 	if demo_diderot_supports_install_by_name "$DIDEROT"; then
-		pe "$DIDEROT install $SKILL_NAME $DIDEROT_INSTALL_YES"
+		pe "$DIDEROT install $SKILL_NAME${DIDEROT_INSTALL_YES:+ $DIDEROT_INSTALL_YES}"
 	else
 		pei "# (diderot $ver on PATH — a release after 0.8.0, or a dev build, is needed for: diderot install $SKILL_NAME)"
 		pei "# Falling back to: diderot add + diderot install"
-		pe "$DIDEROT add sunix/$SKILL_NAME --yes"
+		pe "$DIDEROT add sunix/$SKILL_NAME${DIDEROT_INSTALL_YES:+ $DIDEROT_INSTALL_YES}"
 		pe "$DIDEROT install"
 	fi
 }
@@ -119,6 +119,6 @@ demo_prepare_hello_diderot_repo() {
 
 demo_print_claude_prompt() {
 	pei "# ── Copy into Claude Code (terminal) ──"
-	pei "create me a java hello world app that display Hello Diderot and use the skill //making-of"
+	pei "create me a java hello world app that display Hello Diderot and use the skill /making-of"
 	pei "# ── end copy ──"
 }
