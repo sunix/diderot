@@ -160,6 +160,10 @@
                         <java.util.logging.manager>org.jboss.logmanager.LogManager</java.util.logging.manager>
                         <maven.home>${maven.home}</maven.home>
                     </systemPropertyVariables>
+                    <!-- No test ever asks GitHub whether a newer diderot exists. -->
+                    <environmentVariables>
+                        <DIDEROT_NO_UPDATE_CHECK>1</DIDEROT_NO_UPDATE_CHECK>
+                    </environmentVariables>
                 </configuration>
             </plugin>
             <plugin>
