@@ -175,6 +175,19 @@ skill it just added** — re-resolving the whole manifest would quietly move eve
 already in the lock — and it puts the manifest back untouched if the new source turns out not to
 resolve. `remove --keep-installed` leaves the directories alone.
 
+To declare a skill and put it on disk in one go, give `install` the source, the way you would with
+`add`; it takes the same options:
+
+```console
+$ diderot install oci://ghcr.io/sunix/skills/making-of --version "^1.0.0"
+added making-of        oci://ghcr.io/sunix/skills/making-of (^1.0.0)
+locked making-of       ghcr.io/sunix/skills/making-of:1.1.0@sha256:8b81085393c4 (tree:89f4bb27c343…)
+installed making-of            -> .claude/skills/making-of (tree:89f4bb27c343… verified)
+```
+
+That installs **only the skill it just added**; the other skills stay on disk as they are. Without a
+source, `install` stays what it always was: it installs exactly what the lock pins and resolves nothing.
+
 Both commands edit `diderot.yaml` by splicing lines rather than by rewriting it from a parsed model,
 so comments, key order, indentation and flow sequences like `targets: [claude]` all survive. They
 understand one shape — a block list under `skills:` — and refuse anything else rather than guessing.
@@ -304,7 +317,7 @@ Then, Helm-style:
 | `diderot add <source\|name>` | `helm dependency add` | declare a skill in `diderot.yaml` and pin that one in the lock |
 | `diderot remove <name>` | — | undeclare it, unpin it, and delete the installed copies |
 | `diderot update` | `helm dependency update` | resolve constraints, fetch, (re)write `diderot.lock` |
-| `diderot install` | `helm dependency build` | install exactly what the lock pins (by digest) |
+| `diderot install [<source\|name>]` | `helm dependency build` | install exactly what the lock pins (by digest); given a source, `add` it and install just that one |
 | `diderot status [--json]` | — | per skill, the version declared, locked and installed, and the command that reconciles them |
 | `diderot show <name> [--remote]` | `helm show chart` | what a skill is: version, signer, description, release notes |
 | `diderot push <dir> <oci-ref>` | `helm push` | package a skill and push it to an OCI registry |

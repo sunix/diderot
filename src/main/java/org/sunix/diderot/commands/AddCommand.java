@@ -26,7 +26,7 @@ import picocli.CommandLine.Option;
 import picocli.CommandLine.Parameters;
 import picocli.CommandLine.Spec;
 
-@Command(name = "add", mixinStandardHelpOptions = true,
+@Command(name = "add",
         description = "Declare a skill in diderot.yaml and pin it in diderot.lock, without touching "
                 + "the constraints already there. Run `diderot install` to put it on disk.")
 public class AddCommand implements Callable<Integer> {
@@ -38,86 +38,55 @@ public class AddCommand implements Callable<Integer> {
     String source;
 
     @Mixin
-    CatalogCommand.ConfigFile catalogs;
-
-    /**
-     * Never automatic: a registry that fails to answer could be a firewall, or somebody keeping the
-     * signed source out of reach so that the unsigned one gets used. Only the person running the
-     * command can tell which.
-     */
-    @Option(names = "--git",
-            description = "For a skill named from a catalog that gives both: declare its git source "
-                    + "instead of its registry one, when the registry cannot be reached (a firewall, "
-                    + "for instance). A git source carries no signature.")
-    boolean gitOption;
-
-    @Option(names = "--name",
-            description = "Skill name. Defaults to the catalog's name for it, or else the last segment "
-                    + "of the source.")
-    String name;
-
-    @Option(names = "--version",
-            description = "Tag, semver range (oci), or branch/tag/commit (git). Defaults to the "
-                    + "source's own default: `latest` for a registry, `HEAD` for git.")
-    String version;
+    AddOptions options;
 
     @Option(names = { "-C", "--directory" }, defaultValue = ".",
             description = "Project root containing diderot.yaml (default: current directory).")
     Path directory;
-
-    /**
-     * Says out loud what already happens, so a script can state its intent. Not declared as
-     * picocli's {@code negatable = true}: with a default of true, picocli swaps the two spellings,
-     * and {@code --pin-signer} would have turned pinning <em>off</em>. A flag that does the
-     * opposite of what it reads is bad anywhere and indefensible on a signature check.
-     */
-    @Option(names = "--pin-signer",
-            description = "Record the signer of a signed skill in diderot.yaml. This is already "
-                    + "what happens once you confirm it; the flag is here for scripts that would "
-                    + "rather say so.")
-    boolean pinSigner;
-
-    @Option(names = { "-y", "--yes" },
-            description = "Trust the signer that is printed without being asked. Without a terminal "
-                    + "(a coding agent's shell, for instance), adding a signed skill needs this or "
-                    + "--no-pin-signer; pass it once a person has read the identity.")
-    boolean yesOption;
-
-    @Option(names = "--no-pin-signer",
-            description = "Declare the skill without recording its signer, so later resolutions "
-                    + "accept whoever signed it. By default you are shown who signed a signed "
-                    + "skill and asked to trust them; once trusted, every later resolution has to "
-                    + "find that same signer.")
-    boolean noPinSigner;
 
     @Spec
     CommandSpec spec;
 
     @Override
     public Integer call() {
+        try {
+            add(spec, directory.toAbsolutePath().normalize(), source, options);
+            spec.commandLine().getOut().println("run `diderot install` to put it on disk.");
+            return 0;
+        } catch (Exception e) {
+            spec.commandLine().getErr().println("error: " + e.getMessage());
+            return 1;
+        }
+    }
+
+    /**
+     * Declares {@code source} in diderot.yaml and pins it in diderot.lock, and returns the name it
+     * was declared under. On failure diderot.yaml is put back as it was, and the exception says
+     * what to try next when there is something to try.
+     */
+    static String add(CommandSpec spec, Path root, String source, AddOptions options) throws Exception {
         PrintWriter out = spec.commandLine().getOut();
-        Path root = directory.toAbsolutePath().normalize();
         Path manifestPath = root.resolve("diderot.yaml");
         String original = null;
         Catalogs.Skill listed = null;
         try {
-            if (gitOption && isSource(source)) {
+            if (options.gitOption && isSource(source)) {
                 throw new IllegalArgumentException("--git chooses between the sources a catalog gives for"
                         + " a skill; " + source + " is already a source.");
             }
-            if (pinSigner && noPinSigner) {
+            if (options.pinSigner && options.noPinSigner) {
                 throw new IllegalArgumentException(
                         "--pin-signer and --no-pin-signer contradict each other.");
             }
             // Anything that is not a source is a name to look up in the catalogs. What gets declared
             // is the source the catalog gives for it, so diderot.yaml never depends on a catalog.
-            listed = isSource(source) ? null : lookUp(source);
-            String declared = listed == null ? source : chooseSource(listed);
+            listed = isSource(source) ? null : lookUp(spec, options, source);
+            String declared = listed == null ? source : chooseSource(options, listed);
             if (listed != null) {
                 out.printf("found %-20s %s%n", listed.qualifiedName(), declared);
             }
             SourceRef ref = SourceRef.parse(declared);
-            String skillName = name != null && !name.isBlank() ? name
+            String skillName = options.name != null && !options.name.isBlank() ? options.name
                     : listed != null ? listed.name() : inferName(ref);
 
             original = Files.isRegularFile(manifestPath) ? Files.readString(manifestPath) : "";
@@ -135,20 +104,20 @@ public class AddCommand implements Callable<Integer> {
             // oci:// entry resolves correctly - the resolver maps it to `latest` - and reads as git
             // vocabulary in a registry reference, so the manifest would mean one thing and say
             // another.
-            skill.version = version != null && !version.isBlank()
-                    ? version
+            skill.version = options.version != null && !options.version.isBlank()
+                    ? options.version
                     : ref.kind() == SourceRef.Kind.OCI ? "latest" : "HEAD";
 
             Workspace workspace = new Workspace(root, new GitCli(GitCli.defaultCacheRoot()),
                     new OrasClient(OrasClient.defaultCacheRoot()), out)
-                    .confirmingWith(yesOption ? Confirm.alwaysYes() : Confirm.console());
+                    .confirmingWith(options.yesOption ? Confirm.alwaysYes() : Confirm.console());
 
             // Resolve before writing anything: whether this skill carries a signature is part of
             // what the entry should say, and it can only be known once the artifact is in hand.
             // A signed skill's signer is shown and has to be confirmed here (#63); once accepted it
             // is set on `skill`, already verified against the bytes that were just pulled.
             LockedSkill locked = workspace.resolve(skill,
-                    noPinSigner ? UnpinnedSigner.IGNORE : UnpinnedSigner.REQUIRE);
+                    options.noPinSigner ? UnpinnedSigner.IGNORE : UnpinnedSigner.REQUIRE);
 
             // Then write the manifest, and put the file back exactly as it was if anything after
             // this fails rather than leaving a declaration nothing can resolve.
@@ -170,23 +139,22 @@ public class AddCommand implements Callable<Integer> {
                 out.println("note: not pinned in diderot.lock yet: " + String.join(", ", unlocked)
                         + " — run `diderot update`.");
             }
-            out.println("run `diderot install` to put it on disk.");
-            return 0;
+            return skillName;
         } catch (Exception e) {
-            restore(manifestPath, original);
-            String hint = e instanceof Workspace.RegistryFailure && listed != null && !gitOption
-                    && listed.git() != null
-                    ? "\nIf the registry is out of reach (a firewall, for instance), the catalog also gives"
-                            + " a git source, which carries no signature: `diderot add " + listed.qualifiedName()
-                            + " --git`."
-                    : "";
-            spec.commandLine().getErr().println("error: " + e.getMessage() + hint);
-            return 1;
+            restore(spec, manifestPath, original);
+            if (e instanceof Workspace.RegistryFailure && listed != null && !options.gitOption
+                    && listed.git() != null) {
+                throw new IllegalStateException(e.getMessage()
+                        + "\nIf the registry is out of reach (a firewall, for instance), the catalog also gives"
+                        + " a git source, which carries no signature: `diderot " + spec.name() + " "
+                        + listed.qualifiedName() + " --git`.", e);
+            }
+            throw e;
         }
     }
 
-    private String chooseSource(Catalogs.Skill listed) {
-        if (!gitOption) {
+    private static String chooseSource(AddOptions options, Catalogs.Skill listed) {
+        if (!options.gitOption) {
             return listed.source();
         }
         if (listed.git() == null) {
@@ -200,8 +168,9 @@ public class AddCommand implements Callable<Integer> {
         return argument.startsWith("oci://") || argument.startsWith("git+");
     }
 
-    private Catalogs.Skill lookUp(String query) throws java.io.IOException {
-        CatalogConfig config = CatalogConfig.load(catalogs.path());
+    private static Catalogs.Skill lookUp(CommandSpec spec, AddOptions options, String query)
+            throws java.io.IOException {
+        CatalogConfig config = CatalogConfig.load(options.catalogs.path());
         if (config.catalogs.isEmpty()) {
             throw new IllegalArgumentException("'" + query + "' is not a source (oci://… or git+…), and"
                     + " no catalogs are configured to look it up in.");
@@ -227,7 +196,7 @@ public class AddCommand implements Callable<Integer> {
         return last;
     }
 
-    private void restore(Path manifestPath, String original) {
+    private static void restore(CommandSpec spec, Path manifestPath, String original) {
         if (original == null) {
             return;
         }

@@ -150,21 +150,21 @@ class AddRemoveTest {
     void eachFlagMeansWhatItSays() {
         AddCommand bare = new AddCommand();
         new CommandLine(bare).parseArgs("oci://ghcr.io/sunix/skills/making-of");
-        assertFalse(bare.noPinSigner, "a signed skill is declared with its signer, no flag typed");
-        assertFalse(bare.yesOption, "and that signer is confirmed by a person unless --yes says otherwise");
+        assertFalse(bare.options.noPinSigner, "a signed skill is declared with its signer, no flag typed");
+        assertFalse(bare.options.yesOption, "and that signer is confirmed by a person unless --yes says otherwise");
 
         AddCommand scripted = new AddCommand();
         new CommandLine(scripted).parseArgs("-y", "oci://ghcr.io/sunix/skills/making-of");
-        assertTrue(scripted.yesOption);
+        assertTrue(scripted.options.yesOption);
 
         AddCommand asked = new AddCommand();
         new CommandLine(asked).parseArgs("--pin-signer", "oci://ghcr.io/sunix/skills/making-of");
-        assertTrue(asked.pinSigner);
-        assertFalse(asked.noPinSigner, "--pin-signer pins; it does not mean its own opposite");
+        assertTrue(asked.options.pinSigner);
+        assertFalse(asked.options.noPinSigner, "--pin-signer pins; it does not mean its own opposite");
 
         AddCommand optedOut = new AddCommand();
         new CommandLine(optedOut).parseArgs("--no-pin-signer", "oci://ghcr.io/sunix/skills/making-of");
-        assertTrue(optedOut.noPinSigner, "and the way out stays open, or it is not a default");
+        assertTrue(optedOut.options.noPinSigner, "and the way out stays open, or it is not a default");
     }
 
     @Test
@@ -201,6 +201,54 @@ class AddRemoveTest {
                 "-C", project.toString()), err.toString());
         assertTrue(Files.isDirectory(project.resolve(".claude/skills/making-of")));
         assertFalse(Files.readString(project.resolve("diderot.yaml")).contains("making-of"));
+    }
+
+    @Test
+    void installWithASourceAddsItAndInstallsOnlyThatSkill() throws Exception {
+        run(new AddCommand(), source("skills/webapp/star-button"), "--version", "main",
+                "-C", project.toString());
+        run(new InstallCommand(), "-C", project.toString());
+        // A local edit to a skill already on disk: installing another one must not overwrite it.
+        Path edited = project.resolve(".claude/skills/star-button/NOTES.md");
+        Files.writeString(edited, "mine\n");
+
+        assertEquals(0, run(new InstallCommand(), source("skills/documentation/making-of"),
+                "--version", "main", "-C", project.toString()), err.toString());
+
+        assertTrue(Files.readString(project.resolve("diderot.yaml")).contains("name: making-of"));
+        assertTrue(Files.readString(project.resolve("diderot.lock")).contains("making-of"));
+        assertTrue(Files.isRegularFile(project.resolve(".claude/skills/making-of/SKILL.md")));
+        assertTrue(Files.isRegularFile(edited), "the other skill was left as it was on disk");
+        assertTrue(out.toString().contains("added making-of"), out.toString());
+        assertTrue(out.toString().contains("installed making-of"), out.toString());
+        assertFalse(out.toString().contains("star-button"), out.toString());
+        assertFalse(out.toString().contains("run `diderot install`"),
+                "no advice to run the command that was just run: " + out);
+    }
+
+    @Test
+    void installWithASourceThatFailsLeavesNothingBehind() throws Exception {
+        assertEquals(1, run(new InstallCommand(), source("not-a-skill"), "--version", "main",
+                "-C", project.toString()));
+
+        assertTrue(err.toString().contains("no SKILL.md"), err.toString());
+        assertFalse(Files.exists(project.resolve("diderot.yaml")));
+        assertFalse(Files.exists(project.resolve(".claude/skills/not-a-skill")));
+    }
+
+    /** `--version` here is the skill's, and it used to take picocli's whole help mixin down with it. */
+    @Test
+    void helpIsThereDespiteTheSkillsOwnVersionOption() {
+        assertEquals(0, run(new AddCommand(), "--help"), err.toString());
+        assertTrue(out.toString().startsWith("Usage: add"), out.toString());
+        assertEquals(0, run(new InstallCommand(), "-h"), err.toString());
+        assertTrue(out.toString().startsWith("Usage: install"), out.toString());
+    }
+
+    @Test
+    void addOptionsWithoutASourceAreRefused() throws Exception {
+        assertEquals(1, run(new InstallCommand(), "--git", "--name", "x", "-C", project.toString()));
+        assertTrue(err.toString().contains("--git --name only applies with a <source>"), err.toString());
     }
 
     @Test

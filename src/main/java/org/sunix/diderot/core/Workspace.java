@@ -131,10 +131,24 @@ public class Workspace {
 
     /** Install exactly what the lockfile pins, verifying content digests after extraction. */
     public void install(List<String> targetOverrides) throws IOException {
+        install(targetOverrides, null);
+    }
+
+    /**
+     * Like {@link #install(List)}, but only the skill named {@code only}, or every skill when it is
+     * null. The other skills stay on disk as they are.
+     */
+    public void install(List<String> targetOverrides, String only) throws IOException {
         LockFile lock = readLock();
         Manifest manifest = readManifest();
         List<TargetLayout> targets = resolveTargets(targetOverrides);
+        if (only != null && lock.skills.stream().noneMatch(s -> s.name.equals(only))) {
+            throw new IOException("'" + only + "' is not pinned in diderot.lock.");
+        }
         for (LockedSkill skill : lock.skills) {
+            if (only != null && !skill.name.equals(only)) {
+                continue;
+            }
             SourceRef ref = SourceRef.parse(skill.source);
             // A lockfile can arrive from a teammate, so install re-runs the check rather than
             // trusting that whoever wrote the lock ran it. The pull is cached, so asking for the
