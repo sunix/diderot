@@ -5,7 +5,7 @@ and the implementation work — kept here for new contributors, or anyone curiou
 together. Written in a blog-ish style rather than as formal docs, split into one post per
 chapter so each stays a readable size. Updated on request as the work progresses.*
 
-*Last updated: 2026-12-03.*
+*Last updated: 2026-12-06.*
 
 ## Posts
 
@@ -100,3 +100,8 @@ chapter so each stays a readable size. Updated on request as the work progresses
     shows what diderot.yaml declares, what the lock pins and what is installed in separate columns.
     The state names the next command, and `update` says when `install` is due. The lock records the
     declared version and the release it pins.
+15. [Install what I name](doc/making-of/15-install-what-i-name.md) — `diderot install making-of`
+    used to be a picocli error. It now adds the skill as `add` does, with the same options shared
+    through a mixin, and installs only that one, so a local edit to another skill survives. The
+    README leads with the one-liner, an upgrade notice gets the piece #35 left open (each install
+    records how it was installed), and the real CLI showed that `add --help` had never worked.
