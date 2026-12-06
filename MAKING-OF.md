@@ -105,3 +105,9 @@ chapter so each stays a readable size. Updated on request as the work progresses
     through a mixin, and installs only that one, so a local edit to another skill survives. The
     README leads with the one-liner, an upgrade notice gets the piece #35 left open (each install
     records how it was installed), and the real CLI showed that `add --help` had never worked.
+16. [How was I installed?](doc/making-of/16-how-was-i-installed.md) — install.sh leaves a receipt
+    that only the binary it names believes, and the JBang alias says so itself. `diderot --version`
+    prints the command that upgrades this copy, or points to the releases page instead of guessing
+    one. After `update` and `push`, a check at most once a day (failures cached too) says when a
+    newer diderot exists. Where `DIDEROT_INSTALL_DIR` has to sit in a pipe, a version Quarkus
+    won't let you fake, and the native path left for CI to prove.
