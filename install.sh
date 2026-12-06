@@ -94,6 +94,24 @@ mkdir -p "$INSTALL_DIR"
 chmod +x "$tmp/diderot"
 mv "$tmp/diderot" "$INSTALL_DIR/diderot"
 
+# A receipt, so this binary can tell later how it was installed and print the command that upgrades
+# it (#79). It names the binary by absolute path: diderot believes it only when that path is its own
+# executable, so a copy deleted by hand or installed some other way never reads a stale record.
+# Losing it costs nothing but a less specific upgrade hint, so a failure here is only a warning.
+install_dir_abs="$(cd "$INSTALL_DIR" && pwd -P)"
+receipt_dir="${XDG_CONFIG_HOME:-$HOME/.config}/diderot"
+if mkdir -p "$receipt_dir" 2>/dev/null && {
+    echo "# Written by install.sh. diderot reads it to say how to upgrade this binary."
+    echo "method=install-script"
+    echo "binary=$install_dir_abs/diderot"
+    echo "install_dir=$install_dir_abs"
+    echo "version=$version"
+} > "$receipt_dir/install.properties" 2>/dev/null; then
+    :
+else
+    echo "Note: could not write $receipt_dir/install.properties; diderot will not know how it was installed." >&2
+fi
+
 echo "Installed $INSTALL_DIR/diderot"
 case ":$PATH:" in
     *":$INSTALL_DIR:"*) exec "$INSTALL_DIR/diderot" --version ;;

@@ -42,6 +42,24 @@ page](https://github.com/sunix/diderot/releases) — every asset ships a `.sha25
 alongside it. On any platform without a native binary, the portable `diderot.jar` from
 the same release runs anywhere with Java 21+ (`java -jar diderot.jar --help`).
 
+### Upgrading
+
+`diderot --version` says how this copy was installed and the command that upgrades it. The
+installer leaves a receipt in `~/.config/diderot/install.properties` and the JBang alias says so
+itself; a binary downloaded by hand has no record, so diderot points to the releases page
+instead of guessing a command:
+
+```console
+$ diderot --version
+diderot 0.8.0
+installed with install.sh in /home/me/.local/bin
+upgrade: curl -fsSL https://raw.githubusercontent.com/sunix/diderot/main/install.sh | sh
+```
+
+After `update` and `push`, the two commands that use the network anyway, diderot checks GitHub
+at most once a day for a newer release and, if there is one, prints that same command on stderr.
+A failed check is silent. `DIDEROT_NO_UPDATE_CHECK=1` turns it off.
+
 ## Why
 
 [Agent Skills](https://agentskills.my/specification/) (`SKILL.md` folders) are portable across 30+ AI coding tools, and git-based installers already exist (`gh skill`, `npx skills`, Claude Code plugin marketplaces). What none of them offer:

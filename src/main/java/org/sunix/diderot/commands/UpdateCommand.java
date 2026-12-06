@@ -9,6 +9,8 @@ import org.sunix.diderot.core.Workspace;
 import org.sunix.diderot.git.GitCli;
 import org.sunix.diderot.oci.OrasClient;
 
+import org.sunix.diderot.selfupdate.UpdateCheck;
+
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Model.CommandSpec;
 import picocli.CommandLine.Option;
@@ -41,6 +43,7 @@ public class UpdateCommand implements Callable<Integer> {
                     new OrasClient(OrasClient.defaultCacheRoot()), out)
                     .confirmingWith(yesOption ? Confirm.alwaysYes() : Confirm.console())
                     .update();
+            UpdateCheck.noticeIfNewer(spec.commandLine().getErr());
             return 0;
         } catch (Exception e) {
             spec.commandLine().getErr().println("error: " + e.getMessage());
