@@ -17,6 +17,38 @@ out and we test?*
 Success is the script reaching its last line, then a recording that starts on the demo itself,
 with no `./demo/demo.sh` typed in front of the audience.
 
+## Not the original demo-magic
+
+The script doesn't use Paxton Hare's demo-magic as published. It uses a fork, vendored in
+`demo/_common/demo-magic.sh`, and the first lines say why:
+
+```bash
+# demo-magic.sh — fork for diderot (no pv dependency)
+```
+
+The original gets its typewriter effect from `pv`, *Pipe Viewer*, which it uses to throttle the
+characters of each command. Sun didn't want a demo to depend on `pv`: it is a tool for watching
+data go through a pipe (a progress bar for a `tar` or a `dd`), and typing out a command is not
+what it was designed for. It's one more package to install on every presenter's machine, for an
+effect that is a side use.
+
+The fork does it in bash. `_demo_print_typed` prints the command one character at a time and
+sleeps between characters, at `TYPE_SPEED` characters per second:
+
+```bash
+printf '%s' "$c"
+((i++))
+delay=$(_demo_type_delay_sec)
+if _demo_type_wait_char "$delay" "$tty"; then
+	printf '%b' "${text:i}"
+```
+
+Owning the loop gives two details. Color sequences are printed
+at once rather than one character at a time, so they never appear half-typed. And the wait between
+characters is a read on the terminal, so pressing Enter while a command is being typed prints the
+rest of it immediately, for when a live demo runs late. The fork also reads keys from stdin rather
+than `/dev/tty` on WSL and IDE terminals, which is where this demo is meant to run.
+
 ## Reading it before running it
 
 The script installs diderot over `~/.local/bin/diderot` and runs `rm -rf` on `$HOME/hello-diderot`
