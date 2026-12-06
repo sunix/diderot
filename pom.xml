@@ -3,7 +3,7 @@
     <modelVersion>4.0.0</modelVersion>
     <groupId>org.sunix</groupId>
     <artifactId>diderot</artifactId>
-    <version>0.8.0</version>
+    <version>0.9.0</version>
 
     <licenses>
         <license>
@@ -160,6 +160,10 @@
                         <java.util.logging.manager>org.jboss.logmanager.LogManager</java.util.logging.manager>
                         <maven.home>${maven.home}</maven.home>
                     </systemPropertyVariables>
+                    <!-- No test ever asks GitHub whether a newer diderot exists. -->
+                    <environmentVariables>
+                        <DIDEROT_NO_UPDATE_CHECK>1</DIDEROT_NO_UPDATE_CHECK>
+                    </environmentVariables>
                 </configuration>
             </plugin>
             <plugin>

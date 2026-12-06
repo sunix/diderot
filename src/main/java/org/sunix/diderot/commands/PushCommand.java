@@ -9,6 +9,8 @@ import org.sunix.diderot.core.ContentDigest;
 import org.sunix.diderot.oci.OrasClient;
 import org.sunix.diderot.oci.Signing;
 
+import org.sunix.diderot.selfupdate.UpdateCheck;
+
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Model.CommandSpec;
 import picocli.CommandLine.Option;
@@ -53,6 +55,7 @@ public class PushCommand implements Callable<Integer> {
             }
             String digest = oras.push(dir, ref, bundle);
             out.printf("pushed %s -> %s@%s%n", skillDir, ref, digest);
+            UpdateCheck.noticeIfNewer(spec.commandLine().getErr());
             return 0;
         } catch (Exception e) {
             spec.commandLine().getErr().println("error: " + describe(e));
