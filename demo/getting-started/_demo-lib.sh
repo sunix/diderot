@@ -7,14 +7,13 @@ demo_runtime_init_paths() {
 }
 
 demo_diderot_version() {
-	$1 --version 2>/dev/null | awk '{print $2}'
+	$1 --version 2>/dev/null | head -n1 | awk '{print $2}'
 }
 
-# install <skill-name> landed in 0.8.0 (see doc/making-of/15-install-what-i-name.md).
+# install <source> came after the 0.8.0 release (doc/making-of/15-install-what-i-name.md), and a dev
+# build still reports the last released number, so ask the binary rather than compare versions.
 demo_diderot_supports_install_by_name() {
-	local ver=$1
-	[[ -n "$ver" ]] || return 1
-	[[ "$(printf '%s\n' '0.8.0' "$ver" | sort -V | tail -n1)" == "$ver" ]]
+	$1 install --help 2>/dev/null | grep -q '<source>'
 }
 
 demo_resolve_diderot_bin() {
@@ -29,9 +28,7 @@ demo_resolve_diderot_bin() {
 	fi
 	if command -v diderot >/dev/null 2>&1; then
 		DIDEROT=diderot
-		local ver
-		ver=$(demo_diderot_version "$DIDEROT")
-		if ! demo_diderot_supports_install_by_name "$ver" && [[ -f "$jar" ]]; then
+		if ! demo_diderot_supports_install_by_name "$DIDEROT" && [[ -f "$jar" ]]; then
 			DIDEROT="java -jar $jar"
 		fi
 		return 0
@@ -47,10 +44,10 @@ demo_run_install_skill_lines() {
 	demo_resolve_diderot_bin || return 1
 	local ver
 	ver=$(demo_diderot_version "$DIDEROT")
-	if demo_diderot_supports_install_by_name "$ver"; then
+	if demo_diderot_supports_install_by_name "$DIDEROT"; then
 		pe "$DIDEROT install $SKILL_NAME $DIDEROT_INSTALL_YES"
 	else
-		pei "# (diderot $ver on PATH — dev build or 0.8+ needed for: diderot install $SKILL_NAME)"
+		pei "# (diderot $ver on PATH — a release after 0.8.0, or a dev build, is needed for: diderot install $SKILL_NAME)"
 		pei "# Falling back to: diderot add + diderot install"
 		pe "$DIDEROT add sunix/$SKILL_NAME --yes"
 		pe "$DIDEROT install"
@@ -100,7 +97,9 @@ demo_session_magic_setup() {
 		fi
 		local fallback=${DEMO_BAT_FALLBACK:-cat}
 		[[ "${DEMO_SKIP_BAT_CHECK:-}" = 1 ]] && fallback=cat
-		bat() { command "$fallback" "$@"; }
+		# Global, not local: bat() runs long after this function has returned.
+		DEMO_BAT_FALLBACK_CMD=$fallback
+		bat() { command "$DEMO_BAT_FALLBACK_CMD" "$@"; }
 	}
 	demo_setup_bat
 }
