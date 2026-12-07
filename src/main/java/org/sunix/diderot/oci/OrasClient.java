@@ -16,9 +16,13 @@ import org.sunix.diderot.core.GitTreeHasher;
 import land.oras.Annotations;
 import land.oras.ArtifactType;
 import land.oras.ContainerRef;
+import land.oras.Layer;
 import land.oras.Manifest;
 import land.oras.Registry;
 import land.oras.Tags;
+import land.oras.utils.ArchiveUtils;
+import land.oras.utils.Const;
+import land.oras.utils.SupportedAlgorithm;
 
 /**
  * The OCI counterpart of GitCli: the only class that talks to container registries, built on the
@@ -30,6 +34,11 @@ public class OrasClient {
 
     /** The artifactType identifying a diderot skill in a registry. */
     public static final String SKILL_ARTIFACT_TYPE = "application/vnd.diderot.skill.v1";
+
+    /** The artifactType {@code skills-oci push} writes. */
+    public static final String AGENT_SKILLS_ARTIFACT_TYPE = "application/vnd.agentskills.skill.v1";
+
+    static final String AGENT_SKILLS_CONTENT_MEDIA_TYPE = "application/vnd.agentskills.skill.content.v1.tar+gzip";
 
     /** Manifest annotation carrying the git-tree digest of the pushed directory. */
     public static final String TREE_DIGEST_ANNOTATION = "org.sunix.diderot.tree-digest";
@@ -72,19 +81,78 @@ public class OrasClient {
      * Ensures the artifact pinned by {@code digest} is present in the local cache and returns the
      * directory holding the skill content. Pulls at most once per digest; cached content is
      * immutable by construction (digest-addressed).
+     *
+     * <p>An artifact without a {@code SKILL.md} is never cached, and a cached slot without one is
+     * pulled again: a digest-addressed slot would otherwise serve it on every later run.
+     *
+     * @throws NotASkillException when the artifact holds no {@code SKILL.md}
      */
     public Path cachedPull(String repository, String digest) throws IOException {
         Path slot = cacheRoot.resolve(digest.replace(':', '-'));
         Path content = slot.resolve("content");
+        if (Files.isDirectory(content) && !holdsSkill(content)) {
+            // diderot 0.9.0 and earlier cached Agent Skills artifacts as their unextracted tarball
+            deleteRecursively(content);
+        }
         if (!Files.isDirectory(content)) {
             Path pulling = slot.resolve("pulling");
             deleteRecursively(pulling);
             Files.createDirectories(pulling);
             String ref = repository + "@" + digest;
-            registryFor(ref).pullArtifact(ContainerRef.parse(ref), pulling, true);
+            Registry registry = registryFor(ref);
+            ContainerRef containerRef = ContainerRef.parse(ref);
+            Manifest manifest = registry.getManifest(containerRef);
+            if (AGENT_SKILLS_ARTIFACT_TYPE.equals(manifest.getArtifactTypeAsString())) {
+                pullAgentSkill(registry, containerRef, manifest, pulling);
+            } else {
+                registry.pullArtifact(containerRef, pulling, true);
+            }
+            if (!holdsSkill(pulling)) {
+                deleteRecursively(pulling);
+                throw new NotASkillException("no SKILL.md in " + ref);
+            }
             Files.move(pulling, content, StandardCopyOption.ATOMIC_MOVE);
         }
         return contentRoot(content);
+    }
+
+    private static boolean holdsSkill(Path pulled) throws IOException {
+        return Files.isRegularFile(contentRoot(pulled).resolve("SKILL.md"));
+    }
+
+    public static final class NotASkillException extends IOException {
+        NotASkillException(String message) {
+            super(message);
+        }
+    }
+
+    /**
+     * The ORAS SDK only unpacks layers annotated {@code io.deis.oras.content.unpack}, which this
+     * format does not set. Extraction passes the standard OCI tar+gzip media type because the SDK
+     * chooses the decompressor by media type and rejects the Agent Skills one.
+     */
+    private static void pullAgentSkill(Registry registry, ContainerRef ref, Manifest manifest, Path dest)
+            throws IOException {
+        List<Layer> layers = manifest.getLayers() == null ? List.of() : manifest.getLayers().stream()
+                .filter(layer -> AGENT_SKILLS_CONTENT_MEDIA_TYPE.equals(layer.getMediaType()))
+                .toList();
+        if (layers.size() != 1) {
+            throw new IOException("Expected one " + AGENT_SKILLS_CONTENT_MEDIA_TYPE + " layer in " + ref
+                    + ", found " + layers.size());
+        }
+        String digest = layers.get(0).getDigest();
+        Path blob = Files.createTempFile(dest.getParent(), "layer-", ".tar.gz");
+        try {
+            registry.fetchBlob(ref.withDigest(digest), blob);
+            String actual = SupportedAlgorithm.fromDigest(digest).digest(blob);
+            if (!digest.equals(actual)) {
+                throw new IOException("Layer digest mismatch in " + ref + ": expected " + digest
+                        + ", got " + actual);
+            }
+            ArchiveUtils.uncompressuntar(blob, dest, Const.DEFAULT_BLOB_DIR_MEDIA_TYPE);
+        } finally {
+            Files.deleteIfExists(blob);
+        }
     }
 
     /**
