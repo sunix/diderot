@@ -4,18 +4,25 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import java.io.ByteArrayOutputStream;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.zip.GZIPOutputStream;
 
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
+import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -144,6 +151,125 @@ class OciRoundTripTest {
 
         var e = org.junit.jupiter.api.Assertions.assertThrows(Exception.class, workspace::update);
         assertTrue(e.getMessage().contains("SKILL.md"));
+        try (var slots = Files.list(tmp.resolve("oci-cache-2"))) {
+            assertTrue(slots.noneMatch(slot -> Files.exists(slot.resolve("content"))),
+                    "an artifact refused for having no SKILL.md is not cached, "
+                            + "or every later run would be served the same refusal");
+        }
+    }
+
+    /**
+     * The Agent Skills OCI format ({@code skills-oci push}): its one tarball carries no unpack
+     * annotation, so the ORAS SDK alone would store it as a {@code .tar.gz} file. The manifest is
+     * written by hand over the registry API, in the shape issue #88 describes, so nothing diderot
+     * pushes can make this pass by accident.
+     */
+    @Test
+    void pullsASkillPublishedInTheAgentSkillsFormat() throws Exception {
+        Path skillDir = tmp.resolve("agent-skill-src/my-skill");
+        Files.createDirectories(skillDir.resolve("scripts"));
+        Files.writeString(skillDir.resolve("SKILL.md"), "---\nname: my-skill\n---\nFrom skills-oci.\n");
+        Files.writeString(skillDir.resolve("scripts/run.sh"), "echo hi\n");
+        String sourceTreeDigest = "tree:" + GitTreeHasher.treeSha(skillDir);
+
+        String repository = registryHostPort + "/skills/my-skill";
+        String pushedDigest = pushAgentSkillsArtifact(repository, "1.0.0", tarGz(skillDir));
+
+        Path project = tmp.resolve("project-agentskills");
+        Files.createDirectories(project);
+        Files.writeString(project.resolve("diderot.yaml"), """
+                skills:
+                  - name: my-skill
+                    source: oci://%s
+                    version: 1.0.0
+                targets: [claude]
+                """.formatted(repository));
+        Workspace workspace = new Workspace(project, new GitCli(tmp.resolve("git-cache-as")),
+                new OrasClient(tmp.resolve("oci-cache-as")), new PrintWriter(new StringWriter(), true));
+
+        LockFile lock = workspace.update();
+        assertEquals(pushedDigest, lock.skills.get(0).resolved);
+        assertEquals(sourceTreeDigest, lock.skills.get(0).digest,
+                "the locked content is the published directory, not a tarball sitting in it");
+
+        workspace.install(null);
+        Path installed = project.resolve(".claude/skills/my-skill");
+        assertEquals("---\nname: my-skill\n---\nFrom skills-oci.\n",
+                Files.readString(installed.resolve("SKILL.md")));
+        assertTrue(Files.isRegularFile(installed.resolve("scripts/run.sh")));
+        assertEquals(0, workspace.status(null));
+    }
+
+    /** The whole directory, under its own name, the layout both formats share. */
+    private static byte[] tarGz(Path dir) throws Exception {
+        var bytes = new ByteArrayOutputStream();
+        try (var tar = new TarArchiveOutputStream(new GZIPOutputStream(bytes));
+                var walk = Files.walk(dir)) {
+            for (Path p : walk.sorted().toList()) {
+                String name = dir.getParent().relativize(p).toString().replace('\\', '/');
+                var entry = new TarArchiveEntry(p.toFile(), Files.isDirectory(p) ? name + "/" : name);
+                tar.putArchiveEntry(entry);
+                if (Files.isRegularFile(p)) {
+                    Files.copy(p, tar);
+                }
+                tar.closeArchiveEntry();
+            }
+        }
+        return bytes.toByteArray();
+    }
+
+    /** Pushes a manifest in the Agent Skills format over the plain registry API and returns its digest. */
+    private String pushAgentSkillsArtifact(String repository, String tag, byte[] layer) throws Exception {
+        String name = repository.substring(repository.indexOf('/') + 1);
+        byte[] config = "{}".getBytes(StandardCharsets.UTF_8);
+        String layerDigest = pushBlob(name, layer);
+        String configDigest = pushBlob(name, config);
+        String manifest = """
+                {
+                  "schemaVersion": 2,
+                  "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                  "artifactType": "application/vnd.agentskills.skill.v1",
+                  "config": {
+                    "mediaType": "application/vnd.agentskills.skill.config.v1+json",
+                    "digest": "%s",
+                    "size": %d
+                  },
+                  "layers": [
+                    {
+                      "mediaType": "application/vnd.agentskills.skill.content.v1.tar+gzip",
+                      "digest": "%s",
+                      "size": %d
+                    }
+                  ]
+                }
+                """.formatted(configDigest, config.length, layerDigest, layer.length);
+        HttpResponse<String> put = HttpClient.newHttpClient().send(HttpRequest
+                .newBuilder(URI.create("http://" + registryHostPort + "/v2/" + name + "/manifests/" + tag))
+                .header("Content-Type", "application/vnd.oci.image.manifest.v1+json")
+                .PUT(HttpRequest.BodyPublishers.ofString(manifest)).build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertEquals(201, put.statusCode(), put.body());
+        return put.headers().firstValue("Docker-Content-Digest").orElseThrow();
+    }
+
+    private String pushBlob(String name, byte[] blob) throws Exception {
+        String digest = "sha256:" + HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(blob));
+        HttpClient http = HttpClient.newHttpClient();
+        HttpResponse<Void> start = http.send(HttpRequest
+                .newBuilder(URI.create("http://" + registryHostPort + "/v2/" + name + "/blobs/uploads/"))
+                .POST(HttpRequest.BodyPublishers.noBody()).build(),
+                HttpResponse.BodyHandlers.discarding());
+        assertEquals(202, start.statusCode());
+        String location = start.headers().firstValue("Location").orElseThrow();
+        URI upload = URI.create("http://" + registryHostPort).resolve(location);
+        String separator = upload.getQuery() == null ? "?" : "&";
+        HttpResponse<String> put = http.send(HttpRequest
+                .newBuilder(URI.create(upload + separator + "digest=" + digest))
+                .header("Content-Type", "application/octet-stream")
+                .PUT(HttpRequest.BodyPublishers.ofByteArray(blob)).build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertEquals(201, put.statusCode(), put.body());
+        return digest;
     }
 
     /**

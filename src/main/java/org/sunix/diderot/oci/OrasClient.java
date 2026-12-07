@@ -1,11 +1,17 @@
 package org.sunix.diderot.oci;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.security.DigestInputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.Base64;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -16,6 +22,7 @@ import org.sunix.diderot.core.GitTreeHasher;
 import land.oras.Annotations;
 import land.oras.ArtifactType;
 import land.oras.ContainerRef;
+import land.oras.Layer;
 import land.oras.Manifest;
 import land.oras.Registry;
 import land.oras.Tags;
@@ -30,6 +37,15 @@ public class OrasClient {
 
     /** The artifactType identifying a diderot skill in a registry. */
     public static final String SKILL_ARTIFACT_TYPE = "application/vnd.diderot.skill.v1";
+
+    /**
+     * The artifactType of the Agent Skills OCI format ({@code skills-oci push}). Read-only: diderot
+     * pulls these but always pushes its own type.
+     */
+    public static final String AGENT_SKILLS_ARTIFACT_TYPE = "application/vnd.agentskills.skill.v1";
+
+    /** The single layer of an Agent Skills artifact: the skill directory as a gzipped tarball. */
+    static final String AGENT_SKILLS_CONTENT_MEDIA_TYPE = "application/vnd.agentskills.skill.content.v1.tar+gzip";
 
     /** Manifest annotation carrying the git-tree digest of the pushed directory. */
     public static final String TREE_DIGEST_ANNOTATION = "org.sunix.diderot.tree-digest";
@@ -72,6 +88,11 @@ public class OrasClient {
      * Ensures the artifact pinned by {@code digest} is present in the local cache and returns the
      * directory holding the skill content. Pulls at most once per digest; cached content is
      * immutable by construction (digest-addressed).
+     *
+     * <p>An artifact without a {@code SKILL.md} is refused before it reaches the cache: cached under
+     * its digest, it would be served from there on every later run until the cache was cleared.
+     *
+     * @throws NotASkillException when the artifact holds no {@code SKILL.md}
      */
     public Path cachedPull(String repository, String digest) throws IOException {
         Path slot = cacheRoot.resolve(digest.replace(':', '-'));
@@ -81,10 +102,76 @@ public class OrasClient {
             deleteRecursively(pulling);
             Files.createDirectories(pulling);
             String ref = repository + "@" + digest;
-            registryFor(ref).pullArtifact(ContainerRef.parse(ref), pulling, true);
+            Registry registry = registryFor(ref);
+            ContainerRef containerRef = ContainerRef.parse(ref);
+            Manifest manifest = registry.getManifest(containerRef);
+            if (AGENT_SKILLS_ARTIFACT_TYPE.equals(manifest.getArtifactTypeAsString())) {
+                pullAgentSkill(registry, containerRef, manifest, pulling);
+            } else {
+                registry.pullArtifact(containerRef, pulling, true);
+            }
+            if (!Files.isRegularFile(contentRoot(pulling).resolve("SKILL.md"))) {
+                deleteRecursively(pulling);
+                throw new NotASkillException("no SKILL.md in " + ref);
+            }
             Files.move(pulling, content, StandardCopyOption.ATOMIC_MOVE);
         }
         return contentRoot(content);
+    }
+
+    /** The pulled artifact is not a skill: it carries no {@code SKILL.md}. */
+    public static final class NotASkillException extends IOException {
+        NotASkillException(String message) {
+            super(message);
+        }
+    }
+
+    /**
+     * The ORAS SDK only extracts layers annotated {@code io.deis.oras.content.unpack}, which the
+     * Agent Skills format does not set (and the SDK rejects its media type when it is set), so its
+     * one tarball is fetched and extracted here instead.
+     */
+    private static void pullAgentSkill(Registry registry, ContainerRef ref, Manifest manifest, Path dest)
+            throws IOException {
+        List<Layer> layers = manifest.getLayers() == null ? List.of() : manifest.getLayers().stream()
+                .filter(layer -> AGENT_SKILLS_CONTENT_MEDIA_TYPE.equals(layer.getMediaType()))
+                .toList();
+        if (layers.size() != 1) {
+            throw new IOException("Expected one " + AGENT_SKILLS_CONTENT_MEDIA_TYPE + " layer in " + ref
+                    + ", found " + layers.size());
+        }
+        Layer layer = layers.get(0);
+        Path blob = Files.createTempFile(dest.getParent(), "layer-", ".tar.gz");
+        try {
+            registry.fetchBlob(ref.withDigest(layer.getDigest()), blob);
+            verifyDigest(blob, layer.getDigest());
+            SafeUntar.extractGzip(blob, dest);
+        } finally {
+            Files.deleteIfExists(blob);
+        }
+    }
+
+    /** The manifest pins the layer by digest; a blob that does not match it is never extracted. */
+    private static void verifyDigest(Path blob, String expected) throws IOException {
+        int colon = expected.indexOf(':');
+        String algorithm = switch (colon < 0 ? "" : expected.substring(0, colon)) {
+            case "sha256" -> "SHA-256";
+            case "sha512" -> "SHA-512";
+            default -> throw new IOException("Unsupported layer digest: " + expected);
+        };
+        MessageDigest md;
+        try {
+            md = MessageDigest.getInstance(algorithm);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+        try (InputStream in = new DigestInputStream(Files.newInputStream(blob), md)) {
+            in.transferTo(OutputStream.nullOutputStream());
+        }
+        String actual = expected.substring(0, colon + 1) + HexFormat.of().formatHex(md.digest());
+        if (!actual.equals(expected)) {
+            throw new IOException("Layer digest mismatch: expected " + expected + ", got " + actual);
+        }
     }
 
     /**
