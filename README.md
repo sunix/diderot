@@ -185,33 +185,6 @@ Later, `diderot update` moves the lock to whatever `latest` points to then, `did
 puts it on disk, and `diderot remove <name>` takes a skill out of all three. The skills are now
 in `.claude/skills/`: start Claude Code in the repository and ask it to use `/making-of`.
 
-## The making-of: a skill, and the journal it wrote
-
-`making-of`, the first skill in the quick start, keeps a **making-of journal** of a project built
-with an AI agent: a first-person, blog-style `MAKING-OF.md`, written in the author's voice as if
-another developer were sitting beside them. Each entry says what was built and why, shows the code
-that matters, and puts real output under every claim: commands run, tests passing. The dead ends
-stay in, and so do the conversations with the model that changed the plan. Ask your agent to
-`/making-of` after a session, and it writes or updates the journal from the repository's history and
-the conversation. There is also a hands-on mode for labs and tutorials, where you type and the
-agent guides.
-
-diderot is built that way, and its own [MAKING-OF.md](MAKING-OF.md) was written with this skill, in
-seventeen parts so far, from a name and a git lockfile to the demo above. A few to start with:
-
-- [From a name to a git-backed lockfile](doc/making-of/01-from-a-name-to-a-git-lockfile.md): why
-  diderot exists, and the first `update` / `install` (also on
-  [the blog](https://blog.sunix.org/posts/building-diderot-a-package-manager-for-ai-agent-skills-one-prompt-at-a-time-part-1/)).
-- [Newest 1.x, and the trap inside `latest`](doc/making-of/05-semver-ranges.md): semver ranges over
-  registry tags.
-- [Checking who signed it, and refusing when it was someone else](doc/making-of/09-verifying-the-signer.md)
-  and [The first real signature](doc/making-of/10-the-first-real-signature.md): signing, from tests
-  to a skill people install.
-- [Finding a skill without knowing its URL](doc/making-of/12-catalogs.md): catalogs.
-
-The skill itself lives in [sunix/ai-skills](https://github.com/sunix/ai-skills/tree/main/skills/documentation/making-of),
-and diderot installs it like any other.
-
 ## Why
 
 [Agent Skills](https://agentskills.my/specification/) (`SKILL.md` folders) are portable across 30+ AI coding tools, and git-based installers already exist (`gh skill`, `npx skills`, Claude Code plugin marketplaces). What none of them offer:
@@ -495,6 +468,33 @@ Then, Helm-style:
 | `diderot push <dir> <oci-ref>` | `helm push` | package a skill and push it to an OCI registry |
 | `diderot search [term]` | `helm search repo` | find skills in the configured catalogs |
 | `diderot catalog list\|add\|remove` | `helm repo list\|add\|remove` | manage the catalogs, per user |
+
+## The making-of: a skill, and the journal it wrote
+
+`making-of`, the first skill in the quick start, keeps a **making-of journal** of a project built
+with an AI agent: a first-person, blog-style `MAKING-OF.md`, written in the author's voice as if
+another developer were sitting beside them. Each entry says what was built and why, shows the code
+that matters, and puts real output under every claim: commands run, tests passing. The dead ends
+stay in, and so do the conversations with the model that changed the plan. Ask your agent to
+`/making-of` after a session, and it writes or updates the journal from the repository's history and
+the conversation. There is also a hands-on mode for labs and tutorials, where you type and the
+agent guides.
+
+diderot is built that way, and its own [MAKING-OF.md](MAKING-OF.md) was written with this skill, in
+seventeen parts so far, from a name and a git lockfile to the demo above. A few to start with:
+
+- [From a name to a git-backed lockfile](doc/making-of/01-from-a-name-to-a-git-lockfile.md): why
+  diderot exists, and the first `update` / `install` (also on
+  [the blog](https://blog.sunix.org/posts/building-diderot-a-package-manager-for-ai-agent-skills-one-prompt-at-a-time-part-1/)).
+- [Newest 1.x, and the trap inside `latest`](doc/making-of/05-semver-ranges.md): semver ranges over
+  registry tags.
+- [Checking who signed it, and refusing when it was someone else](doc/making-of/09-verifying-the-signer.md)
+  and [The first real signature](doc/making-of/10-the-first-real-signature.md): signing, from tests
+  to a skill people install.
+- [Finding a skill without knowing its URL](doc/making-of/12-catalogs.md): catalogs.
+
+The skill itself lives in [sunix/ai-skills](https://github.com/sunix/ai-skills/tree/main/skills/documentation/making-of),
+and diderot installs it like any other.
 
 ## Roadmap
 
