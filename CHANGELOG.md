@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.10.0](https://github.com/sunix/diderot/compare/v0.9.0...v0.10.0) (2026-12-09)
+
+
+### Features
+
+* **demo:** add hello-diderot scripted live demo with demo-magic ([9b74161](https://github.com/sunix/diderot/commit/9b7416137ab24520df578e587f502bb6adf6f1a9))
+* **demo:** set the presenter's git identity in the demo repository, off screen ([1b3d1ae](https://github.com/sunix/diderot/commit/1b3d1ae143dc3ea9defd8a83468b91685e776da7))
+
+
+### Bug Fixes
+
+* **demo:** /making-of in the prompt, and let diderot ask before trusting the signer ([145259e](https://github.com/sunix/diderot/commit/145259edb881088b2f4f9e05950adcc4464f800e))
+* **demo:** ask diderot whether it has install &lt;source&gt;, read one version line, keep the bat fallback ([3d604de](https://github.com/sunix/diderot/commit/3d604de86c4d8eca8e3176769572d84ca316d32c))
+
+
+### Documentation
+
+* **making-of:** part 17, rehearsing the demo ([5a0dec0](https://github.com/sunix/diderot/commit/5a0dec0b18ab150d9051785974c96920a82f13a0))
+* **making-of:** part 17, why the demo uses a fork of demo-magic ([1b8b26d](https://github.com/sunix/diderot/commit/1b8b26dd3a16af9619914e5e178784fb15ea6e5f))
+* **readme:** a quick start from the demo, and a roadmap from the issues ([#91](https://github.com/sunix/diderot/issues/91)) ([8f5125c](https://github.com/sunix/diderot/commit/8f5125c52ee38fa5a2a687d9d5056272053d86f6))
+
 ## [0.9.0](https://github.com/sunix/diderot/compare/v0.8.0...v0.9.0) (2026-12-06)
 
 
