@@ -4,7 +4,7 @@
 
 Named after Diderot's *Encyclopédie* — the "Dictionnaire raisonné des sciences, des arts et **des métiers**": a registry of skills, meant to be distributed.
 
-> ⚠️ **Early development, but usable.** `v0.1.0` is out: git and OCI registry sources work end to end (`push` / `update` / `install` / `status`), installable in one line — no compiling required (see [Install](#install)). Signature verification is built but held back so this MVP could ship first. Watch [MAKING-OF.md](MAKING-OF.md) for the story as it unfolds.
+> ⚠️ **Early development, but usable.** Git and OCI registry sources work end to end (`push` / `update` / `install` / `status`), with catalogs to search, signer pinning, and a one-line install — no compiling required (see [Install](#install)). Watch [MAKING-OF.md](MAKING-OF.md) for the story as it unfolds.
 
 ## Install
 
@@ -60,6 +60,115 @@ After `update` and `push`, the two commands that use the network anyway, diderot
 at most once a day for a newer release and, if there is one, prints that same command on stderr.
 A failed check is silent. `DIDEROT_NO_UPDATE_CHECK=1` turns it off.
 
+## Quick start
+
+In any git repository, find two skills in the default catalog and install them. That catalog
+is [sunix/ai-skills](https://github.com/sunix/ai-skills), a plain git repository; you can add
+your own ([catalogs](#finding-a-skill-in-a-catalog)). This is the
+path the [live demo](demo/README.md) follows.
+
+```console
+$ diderot catalog list
+NAME   SOURCE
+sunix  git+https://github.com/sunix/ai-skills
+
+$ diderot search making-of
+sunix/making-of  Create or update a first-person, blog-style "making-of" journal (MAKING-OF.md) rec…
+
+$ diderot search release
+sunix/release-please     Add a GitHub Actions workflow that automates semantic versioning, changelo…
+sunix/skills-repository  Turn a git repository into a skills repository whose agent skills are vers…
+```
+
+`install <name>` declares the skill in `diderot.yaml`, pins it in `diderot.lock` and puts it on
+disk, in one command. `making-of` is signed: diderot prints who signed it and asks before
+trusting them (`-y` answers yes without asking).
+
+```console
+$ diderot install making-of
+found sunix/making-of      oci://ghcr.io/sunix/skills/making-of
+  signed by   https://github.com/sunix/ai-skills/.github/workflows/push-skill-to-oci.yml@refs/heads/main
+  issuer      https://token.actions.githubusercontent.com
+  Trust this signer for making-of? [y/N] y
+locked making-of            ghcr.io/sunix/skills/making-of:latest@sha256:be3b20408b37 (tree:37b05646b6c202cf7f795c094da05f5ea758c0a1, signer ok)
+added making-of            oci://ghcr.io/sunix/skills/making-of (latest, signer pinned)
+installed making-of            -> .claude/skills/making-of (tree:37b05646b6c202cf7f795c094da05f5ea758c0a1 verified)
+
+$ diderot install release-please
+found sunix/release-please oci://ghcr.io/sunix/skills/release-please
+locked release-please       ghcr.io/sunix/skills/release-please:latest@sha256:b04a1c8514bc (tree:d87753e53a07325bdeb60f35fb45b929ae4c6b33)
+added release-please       oci://ghcr.io/sunix/skills/release-please (latest)
+installed release-please       -> .claude/skills/release-please (tree:d87753e53a07325bdeb60f35fb45b929ae4c6b33 verified)
+```
+
+Two files appeared at the root of the repository. `diderot.yaml` is what you declared, signer
+included; commit it:
+
+```yaml
+skills:
+  - name: making-of
+    source: oci://ghcr.io/sunix/skills/making-of
+    version: latest
+    signer:
+      identity: https://github.com/sunix/ai-skills/.github/workflows/push-skill-to-oci.yml@refs/heads/main
+      issuer: https://token.actions.githubusercontent.com
+  - name: release-please
+    source: oci://ghcr.io/sunix/skills/release-please
+    version: latest
+
+targets: [claude]
+```
+
+`diderot.lock` is what `latest` meant today, pinned by digest: commit it too, and anyone who
+clones the repository gets the same bytes with `diderot install`, even after `latest` moves.
+
+```yaml
+lockfileVersion: 1
+skills:
+- name: making-of
+  source: oci://ghcr.io/sunix/skills/making-of
+  declared: latest
+  resolved: sha256:be3b20408b37d99f6a745021c2caa8355693432c96747365c55fffa79cee401c
+  tag: latest
+  release: 1.6.0
+  digest: tree:37b05646b6c202cf7f795c094da05f5ea758c0a1
+  signer:
+    identity: https://github.com/sunix/ai-skills/.github/workflows/push-skill-to-oci.yml@refs/heads/main
+    issuer: https://token.actions.githubusercontent.com
+- name: release-please
+  source: oci://ghcr.io/sunix/skills/release-please
+  declared: latest
+  resolved: sha256:b04a1c8514bcc572bfb1d3292c37603695d058ea036847f7e22e9f142b031362
+  tag: latest
+  release: 1.2.0
+  digest: tree:d87753e53a07325bdeb60f35fb45b929ae4c6b33
+```
+
+Then check where things stand, and read what a skill is:
+
+```console
+$ diderot status
+STATE  SKILL           DECLARED  LOCKED                                              INSTALLED  PATH
+ok     making-of       latest    ghcr.io/sunix/skills/making-of:latest (1.6.0)       1.6.0      .claude/skills/making-of
+ok     release-please  latest    ghcr.io/sunix/skills/release-please:latest (1.2.0)  1.2.0      .claude/skills/release-please
+
+$ diderot show release-please
+release-please  ghcr.io/sunix/skills/release-please:latest (1.2.0)
+           declared   latest → latest
+           installed  .claude/skills/release-please (tree:d87753e53a07… ok)
+           signer     none pinned
+
+Add a GitHub Actions workflow that automates semantic versioning, changelogs, and GitHub Releases
+using release-please and Conventional Commits. Use when the user wants automated releases, version
+bumps, release PRs, or changelog generation on a GitHub repository.
+
+1.2.0  warn about the repository setting and tell the user (#27)
+```
+
+Later, `diderot update` moves the lock to whatever `latest` points to then, `diderot install`
+puts it on disk, and `diderot remove <name>` takes a skill out of all three. The skills are now
+in `.claude/skills/`: start Claude Code in the repository and ask it to use `/making-of`.
+
 ## Why
 
 [Agent Skills](https://agentskills.my/specification/) (`SKILL.md` folders) are portable across 30+ AI coding tools, and git-based installers already exist (`gh skill`, `npx skills`, Claude Code plugin marketplaces). What none of them offer:
@@ -70,7 +179,7 @@ A failed check is silent. `DIDEROT_NO_UPDATE_CHECK=1` turns it off.
 
 ## How it works
 
-Declare skills in `diderot.yaml`:
+`diderot.yaml` can also be written by hand, mixing git and registry sources and version ranges:
 
 ```yaml
 skills:
@@ -214,7 +323,9 @@ understand one shape — a block list under `skills:` — and refuse anything el
 
 You don't need to know a skill's URL. diderot searches **catalogs**: lists of skills kept in git
 repositories, configured once per user. [sunix/ai-skills](https://github.com/sunix/ai-skills) is the built-in
-default.
+default, and there is nothing special about it: it is an ordinary git repository with a
+`diderot-catalog.yaml` at its root. Your team can keep its own catalog the same way, in any git
+repository you can clone, and add it next to the default one or in its place.
 
 ```console
 $ diderot search surge
@@ -344,13 +455,28 @@ Then, Helm-style:
 
 ## Roadmap
 
+Done:
+
 - **M1** ✅ — `update` / `install` / `status` over git sources (pin by tree SHA), standard Agent Skills layout (`.claude/skills/`).
 - **M2** ✅ — OCI backend via [oras-java](https://github.com/oras-project/oras-java): `push`, `oci://` sources, pin by manifest digest.
 - **M3** ✅ — distribution: GraalVM native binaries per platform built in CI, the one-line installer above, and a JBang catalog entry.
 - **M4** ✅ — semver ranges over registry tags (`^1.0.0`, `~1.2.0`, `>=1.0.0 <2`), resolved from the tag list and pinned by digest.
-- **Next** — `add` / `remove`, so declaring a skill isn't hand-editing YAML ([#24](https://github.com/sunix/diderot/issues/24)); a `--frozen`/welcoming `install` (still under DX reflection).
-- **Enterprise milestone** — keyless signing (sigstore) with **identity pinning**: verify not just that a signature exists, but that the expected publisher made it, for teams consuming skills from private registries. Signing itself is already built and proven against sigstore staging on the `feat/m2b-signing` branch ([PR #6](https://github.com/sunix/diderot/pull/6)); v1 deliberately focuses on developer experience instead — [#25](https://github.com/sunix/diderot/issues/25) tracks what resuming it needs.
-- **Later** — additional `--target` layouts for tools that diverge from the standard directory convention.
+- **Developer experience** ✅ — `add` / `remove` ([#24](https://github.com/sunix/diderot/issues/24)), `install <source|name>` ([#80](https://github.com/sunix/diderot/issues/80)), `status` with the installed version ([#39](https://github.com/sunix/diderot/issues/39)), `show` ([#40](https://github.com/sunix/diderot/issues/40)), and an upgrade notice that knows how diderot was installed ([#35](https://github.com/sunix/diderot/issues/35), [#79](https://github.com/sunix/diderot/issues/79)).
+- **Signing** ✅ — keyless sigstore signatures with **identity pinning**: diderot shows who signed a skill, asks you to trust them, and from then on refuses content signed by anyone else ([#25](https://github.com/sunix/diderot/issues/25), [#58](https://github.com/sunix/diderot/issues/58), [#63](https://github.com/sunix/diderot/issues/63)).
+- **Catalogs** ✅ — `search` and `add <name>` across catalogs, with [sunix/ai-skills](https://github.com/sunix/ai-skills) as the default ([#64](https://github.com/sunix/diderot/issues/64)). A catalog is nothing more than a git repository with a `diderot-catalog.yaml` at its root: sunix/ai-skills is one, and any team can publish its own and add it with `diderot catalog add` (see [Finding a skill in a catalog](#finding-a-skill-in-a-catalog)).
+
+Next:
+
+- **Interoperability** — install skills pushed in the Agent Skills OCI format (`application/vnd.agentskills.skill.v1`), not only diderot's own ([#88](https://github.com/sunix/diderot/issues/88)).
+- **Onboarding** — a built-in skill that teaches an agent how to use diderot ([#30](https://github.com/sunix/diderot/issues/30)); a reminder after `install` to restart Claude Code so it picks up new skills ([#37](https://github.com/sunix/diderot/issues/37)); a recorded demo ([#76](https://github.com/sunix/diderot/issues/76), script in [demo/](demo/README.md)).
+- **Packaging** — Homebrew and a Nix flake ([#77](https://github.com/sunix/diderot/issues/77)).
+- **Integrity** — a sha256 content digest instead of git's SHA-1 ([#43](https://github.com/sunix/diderot/issues/43)); reproducible pushes, so identical content gets the same manifest digest ([#21](https://github.com/sunix/diderot/issues/21)).
+- **Enterprise signing** — a private sigstore deployment (own Fulcio, Rekor and trust root) ([#41](https://github.com/sunix/diderot/issues/41)); verification offline while the cached trust root is still valid ([#44](https://github.com/sunix/diderot/issues/44)).
+
+Later:
+
+- **Dependencies between skills** ([#23](https://github.com/sunix/diderot/issues/23)).
+- Additional `--target` layouts for tools that diverge from the standard directory convention.
 
 ## Building from source
 
