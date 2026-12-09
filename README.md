@@ -93,7 +93,23 @@ found sunix/making-of      oci://ghcr.io/sunix/skills/making-of
 locked making-of            ghcr.io/sunix/skills/making-of:latest@sha256:be3b20408b37 (tree:37b05646b6c202cf7f795c094da05f5ea758c0a1, signer ok)
 added making-of            oci://ghcr.io/sunix/skills/making-of (latest, signer pinned)
 installed making-of            -> .claude/skills/making-of (tree:37b05646b6c202cf7f795c094da05f5ea758c0a1 verified)
+```
 
+The signer is not a person and there is no key to manage: `making-of` is pushed to ghcr.io by a
+GitHub Actions workflow in sunix/ai-skills, which signs it with [sigstore](https://www.sigstore.dev/)
+under the workflow's own identity, issued by GitHub. Answering `y` pins that identity in
+`diderot.yaml`. From then on every `update` and `install` checks the signature against it, and
+refuses content signed by anyone else. A stolen registry token is then not enough to slip a changed
+skill into your project. The making-of tells how this was built: the library and the threat
+([part 7](doc/making-of/07-signing-foundations.md)), where a signature lives in a registry
+([part 8](doc/making-of/08-storing-a-signature.md)), pinning the signer
+([part 9](doc/making-of/09-verifying-the-signer.md)), the first real signature
+([part 10](doc/making-of/10-the-first-real-signature.md)), and this question
+([part 11](doc/making-of/11-confirming-the-signer.md)).
+
+`release-please` carries no signature, so there is nothing to confirm:
+
+```console
 $ diderot install release-please
 found sunix/release-please oci://ghcr.io/sunix/skills/release-please
 locked release-please       ghcr.io/sunix/skills/release-please:latest@sha256:b04a1c8514bc (tree:d87753e53a07325bdeb60f35fb45b929ae4c6b33)
