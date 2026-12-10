@@ -209,9 +209,11 @@ public class Workspace {
             throw new RegistryFailure("Skill '" + skill.name + "': cannot resolve " + ref.url() + ":" + tag
                     + " (" + e.getMessage() + "). " + publishedTags(ref), e);
         }
-        Path content = oci.cachedPull(ref.url(), digest);
-        if (!Files.isRegularFile(content.resolve("SKILL.md"))) {
-            throw new IOException("Skill '" + skill.name + "': no SKILL.md in " + ref.url() + ":" + tag);
+        Path content;
+        try {
+            content = oci.cachedPull(ref.url(), digest);
+        } catch (OrasClient.NotASkillException e) {
+            throw new IOException("Skill '" + skill.name + "': no SKILL.md in " + ref.url() + ":" + tag, e);
         }
         LockedSkill locked = new LockedSkill();
         locked.name = skill.name;
