@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.net.URI;
@@ -252,6 +253,48 @@ class OciRoundTripTest {
                 "and nothing was cached");
     }
 
+    /**
+     * Copilot's second case on #90: a skill reached through an image index. {@code pullArtifact}
+     * walks an index, {@code getManifest} refuses one, so reading the manifest first must not cost
+     * that path.
+     */
+    @Test
+    void pullsASkillPublishedBehindAnImageIndex() throws Exception {
+        Path skillDir = tmp.resolve("indexed");
+        Files.createDirectories(skillDir);
+        Files.writeString(skillDir.resolve("SKILL.md"), "---\nname: indexed\n---\n");
+        String repository = registryHostPort + "/skills/indexed";
+        OrasClient oras = new OrasClient(tmp.resolve("oci-cache-indexed"));
+        String manifestDigest = oras.push(skillDir, repository + ":manifest");
+        String indexDigest = pushIndexByHand(repository, "1.0.0", manifestDigest);
+
+        Path content = oras.cachedPull(repository, indexDigest);
+
+        assertEquals("---\nname: indexed\n---\n", Files.readString(content.resolve("SKILL.md")));
+    }
+
+    /**
+     * Copilot's third case: a layer that isn't gzip. The CLI prints the message alone, so it has to
+     * name the artifact, and an empty layer must not print {@code error: null}.
+     */
+    @Test
+    void aLayerThatIsNotGzipIsRefusedNamingTheArtifact() throws Exception {
+        for (var layer : Map.of("not-gzip", "plain text".getBytes(StandardCharsets.UTF_8),
+                "empty", new byte[0]).entrySet()) {
+            String repository = registryHostPort + "/skills/" + layer.getKey();
+            pushAgentSkillsArtifact(repository, "1.0.0", layer.getValue());
+            OrasClient oras = new OrasClient(tmp.resolve("oci-cache-" + layer.getKey()));
+            String digest = oras.resolveDigest(repository + ":1.0.0");
+
+            var e = org.junit.jupiter.api.Assertions.assertThrows(IOException.class,
+                    () -> oras.cachedPull(repository, digest));
+
+            assertTrue(e.getMessage() != null && e.getMessage().contains(repository),
+                    layer.getKey() + ": the message names the artifact: " + e.getMessage());
+            assertTrue(!e.getMessage().endsWith("null"), layer.getKey() + ": and says why: " + e.getMessage());
+        }
+    }
+
     private static List<String> orasTempTars() throws Exception {
         try (var files = Files.list(Path.of(System.getProperty("java.io.tmpdir")))) {
             return files.map(p -> p.getFileName().toString())
@@ -324,6 +367,33 @@ class OciRoundTripTest {
                 .newBuilder(URI.create("http://" + registryHostPort + "/v2/" + name + "/manifests/" + tag))
                 .header("Content-Type", "application/vnd.oci.image.manifest.v1+json")
                 .PUT(HttpRequest.BodyPublishers.ofString(manifest)).build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertEquals(201, put.statusCode(), put.body());
+        return put.headers().firstValue("Docker-Content-Digest").orElseThrow();
+    }
+
+    /** An OCI image index pointing at one manifest already in the repository. */
+    private String pushIndexByHand(String repository, String tag, String manifestDigest) throws Exception {
+        String name = repository.substring(repository.indexOf('/') + 1);
+        HttpClient http = HttpClient.newHttpClient();
+        HttpResponse<byte[]> manifest = http.send(HttpRequest
+                .newBuilder(URI.create("http://" + registryHostPort + "/v2/" + name + "/manifests/" + manifestDigest))
+                .header("Accept", "application/vnd.oci.image.manifest.v1+json").build(),
+                HttpResponse.BodyHandlers.ofByteArray());
+        assertEquals(200, manifest.statusCode());
+        String index = """
+                {
+                  "schemaVersion": 2,
+                  "mediaType": "application/vnd.oci.image.index.v1+json",
+                  "manifests": [
+                    { "mediaType": "application/vnd.oci.image.manifest.v1+json", "digest": "%s", "size": %d }
+                  ]
+                }
+                """.formatted(manifestDigest, manifest.body().length);
+        HttpResponse<String> put = http.send(HttpRequest
+                .newBuilder(URI.create("http://" + registryHostPort + "/v2/" + name + "/manifests/" + tag))
+                .header("Content-Type", "application/vnd.oci.image.index.v1+json")
+                .PUT(HttpRequest.BodyPublishers.ofString(index)).build(),
                 HttpResponse.BodyHandlers.ofString());
         assertEquals(201, put.statusCode(), put.body());
         return put.headers().firstValue("Docker-Content-Digest").orElseThrow();

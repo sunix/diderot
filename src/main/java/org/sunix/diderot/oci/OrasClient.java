@@ -24,6 +24,7 @@ import land.oras.Registry;
 import land.oras.Tags;
 import land.oras.exception.OrasException;
 import land.oras.utils.ArchiveUtils;
+import land.oras.utils.Const;
 import land.oras.utils.SupportedAlgorithm;
 
 /**
@@ -103,11 +104,13 @@ public class OrasClient {
             String ref = repository + "@" + digest;
             Registry registry = registryFor(ref);
             ContainerRef containerRef = ContainerRef.parse(ref);
-            Manifest manifest = registry.getManifest(containerRef);
-            if (AGENT_SKILLS_ARTIFACT_TYPE.equals(manifest.getArtifactTypeAsString())) {
-                pullAgentSkill(registry, containerRef, manifest, pulling);
-            } else {
+            List<Layer> layers = skillLayers(registry, containerRef);
+            if (layers == null) {
                 registry.pullArtifact(containerRef, pulling, true);
+            } else {
+                for (Layer layer : layers) {
+                    extractLayer(registry, containerRef, layer, pulling);
+                }
             }
             if (!holdsSkill(pulling)) {
                 deleteRecursively(pulling);
@@ -129,23 +132,42 @@ public class OrasClient {
     }
 
     /**
-     * The ORAS SDK only unpacks layers annotated {@code io.deis.oras.content.unpack}, which this
-     * format does not set, so the layer is fetched, checked against its digest, and extracted here.
+     * The layers diderot extracts itself, or {@code null} for anything else, which goes through the
+     * SDK's {@code pullArtifact} as before. That includes an image index, which {@code getManifest}
+     * would refuse while {@code pullArtifact} walks it, so the descriptor is looked at first.
      *
-     * <p>Decompression is a plain {@link GZIPInputStream} fed to the SDK's {@code untar}, which keeps
-     * its path-traversal and symlink checks. {@code uncompressuntar} would need the media type
-     * renamed to one it knows, and it leaves its decompressed {@code oras*.tar} in the temp directory.
+     * <p>The Agent Skills format is extracted here because the SDK only unpacks layers annotated
+     * {@code io.deis.oras.content.unpack}, which that format does not set.
      */
-    private static void pullAgentSkill(Registry registry, ContainerRef ref, Manifest manifest, Path dest)
-            throws IOException {
-        List<Layer> layers = manifest.getLayers() == null ? List.of() : manifest.getLayers().stream()
+    private static List<Layer> skillLayers(Registry registry, ContainerRef ref) throws IOException {
+        String mediaType = registry.getDescriptor(ref).getMediaType();
+        if (Const.DEFAULT_INDEX_MEDIA_TYPE.equals(mediaType) || Const.DOCKER_INDEX_MEDIA_TYPE.equals(mediaType)) {
+            return null;
+        }
+        Manifest manifest = registry.getManifest(ref);
+        if (!AGENT_SKILLS_ARTIFACT_TYPE.equals(manifest.getArtifactTypeAsString())) {
+            return null;
+        }
+        List<Layer> all = manifest.getLayers() == null ? List.of() : manifest.getLayers();
+        List<Layer> content = all.stream()
                 .filter(layer -> AGENT_SKILLS_CONTENT_MEDIA_TYPE.equals(layer.getMediaType()))
                 .toList();
-        if (layers.size() != 1) {
+        if (content.size() != 1) {
             throw new IOException("Expected one " + AGENT_SKILLS_CONTENT_MEDIA_TYPE + " layer in " + ref
-                    + ", found " + layers.size());
+                    + ", found " + content.size());
         }
-        String digest = layers.get(0).getDigest();
+        return content;
+    }
+
+    /**
+     * Fetches one tar+gzip layer, checks it against its digest, and extracts it.
+     *
+     * <p>Decompression is a plain {@link GZIPInputStream} fed to the SDK's {@code untar}.
+     * {@code uncompressuntar} would need the media type renamed to one it knows, and it leaves its
+     * decompressed {@code oras*.tar} in the temp directory.
+     */
+    private static void extractLayer(Registry registry, ContainerRef ref, Layer layer, Path dest) throws IOException {
+        String digest = layer.getDigest();
         Path blob = Files.createTempFile(dest.getParent(), "layer-", ".tar.gz");
         try {
             registry.fetchBlob(ref.withDigest(digest), blob);
@@ -154,11 +176,15 @@ public class OrasClient {
                 throw new IOException("Layer digest mismatch in " + ref + ": expected " + digest
                         + ", got " + actual);
             }
-            try (InputStream tar = new GZIPInputStream(Files.newInputStream(blob))) {
+            // Two resources: if GZIPInputStream rejects the header, the file stream is still closed.
+            try (InputStream raw = Files.newInputStream(blob); InputStream tar = new GZIPInputStream(raw)) {
                 ArchiveUtils.untar(tar, dest);
-            } catch (OrasException e) {
-                // The SDK's message is "Failed to extract tar.gz file"; why is in the cause.
-                String why = e.getCause() != null ? e.getCause().getMessage() : e.getMessage();
+            } catch (IOException | OrasException e) {
+                // The SDK's message is "Failed to extract tar.gz file", the reason is in the cause;
+                // an empty layer's EOFException has no message at all.
+                Throwable reason = e instanceof OrasException && e.getCause() != null ? e.getCause() : e;
+                String why = reason.getMessage() != null ? reason.getMessage()
+                        : "not a readable tar+gzip layer (" + reason.getClass().getSimpleName() + ")";
                 throw new IOException("Refusing the content of " + ref + ": " + why, e);
             }
         } finally {
