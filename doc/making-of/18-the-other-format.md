@@ -1,0 +1,336 @@
+# Reading the other format
+
+*Part eighteen of [diderot's making-of](../../MAKING-OF.md): the first contribution from outside,
+[#90](https://github.com/sunix/diderot/pull/90) by Valentin Delaye (it supersedes #89, a first try), lets diderot install skills
+published in the Agent Skills OCI format. Its review turned into a question bigger than the code:
+there is now an open specification for skills in OCI registries, it signs differently from diderot,
+and diderot has to decide what to do about that.*
+
+## The goal
+
+Valentin opened [#88](https://github.com/sunix/diderot/issues/88) with a reproduction in three
+lines: a local registry, a skill pushed by another tool, `skills-oci`, and diderot refusing it.
+
+```sh
+docker run -d --rm -p 5000:5000 registry:2
+skills-oci push --plain --plain-http localhost:5000/skills/my-skill:1.0.0 ./my-skill
+diderot add oci://localhost:5000/skills/my-skill --version 1.0.0 --no-pin-signer
+```
+
+```
+error: Skill 'my-skill': no SKILL.md in registry.example.com/skills/my-skill:latest
+```
+
+The artifact holds a valid skill. The tarball inside it is laid out the way diderot's is, one
+top-level directory with a `SKILL.md`. Only the wrapping differs, and diderot didn't recognise the
+wrapping. Success is the same three lines ending on `added my-skill`, and then `install` and
+`status` treating that skill like any other.
+
+#90 carries a test that writes such an artifact by hand, over the registry's HTTP API, so nothing
+diderot pushes can make it pass by accident. The manifest is the one `skills-oci` writes:
+
+```java
+"artifactType": "application/vnd.agentskills.skill.v1",
+"config": { "mediaType": "application/vnd.agentskills.skill.config.v1+json", … },
+"layers": [ {
+    "mediaType": "application/vnd.agentskills.skill.content.v1.tar+gzip",
+    …
+    "annotations": { "org.opencontainers.image.title": "my-skill.tar.gz" }
+} ]
+```
+
+Then it declares that skill in a `diderot.yaml` and expects `update` to lock the published
+directory, byte for byte:
+
+```java
+LockFile lock = workspace.update();
+assertEquals(pushedDigest, lock.skills.get(0).resolved);
+assertEquals(sourceTreeDigest, lock.skills.get(0).digest,
+        "the locked content is the published directory, not the tarball an older diderot cached");
+```
+
+Run against the code on `main` before #90, it stops at the first line, on the error from the issue:
+
+```console
+$ ./mvnw test -Dtest='OciRoundTripTest#pullsASkillPublishedInTheAgentSkillsFormat'
+[ERROR]   OciRoundTripTest.pullsASkillPublishedInTheAgentSkillsFormat:195 » IO Skill 'my-skill': no SKILL.md in 127.0.0.1:32774/skills/my-skill:1.0.0
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0
+```
+
+## Whose format is this?
+
+Before reviewing a line, Sun asked the question the issue didn't answer: *what does skills-oci do
+more or less than diderot, or is it just a format?*
+
+It's both, and the format came first. Thomas Vitale wrote the
+[Agent Skills OCI Artifacts Specification](https://github.com/ThomasVitale/agents-skills-oci-artifacts-spec),
+a 0.1.0 draft from April 2026. It extends [agentskills.io](https://agentskills.io/specification),
+which defines what a skill looks like on disk and leaves distribution out. The spec defines the
+media types, a config blob that mirrors the `SKILL.md` frontmatter, a project manifest
+`skills.json`, a lock file `skills.lock.json`, collections as OCI image indexes, and signing with
+cosign. Its reference implementation is arconia-cli, in Java. `skills-oci`, by Mauricio Salatino,
+is a second implementation, in Go. A code search for the artifact type turned up more: a Python
+SDK, epos, harbor-mcp. Which makes it the closest thing to a standard that skills in registries
+have.
+
+Claude checked `skills-oci` against the spec rather than trusting its README. The media types are
+the spec's, the archive is built deterministically (sorted entries, fixed mtime, 0644/0755), the
+lock file has the spec's fields. Compared with diderot, it has what diderot doesn't — symlinks
+into `.claude`, `.codex`, `.cursor` and `.gemini`, a Claude Code `SessionStart` hook — and lacks
+git sources, semver ranges, catalogs and identity pinning.
+
+One more thing came out of the search. The last commit on `skills-oci`, in June, is Valentin's: the
+`org.opencontainers.image.title` annotation on the layer, for ORAS compatibility. Valentin knows both
+sides, and it's why the test above carries that annotation.
+
+## Where the signature lives, again
+
+The difference that matters to Sun is signing, and the request was to look at how the spec stores a
+signature. The spec's §8 is short:
+
+> After pushing a Skill Artifact, the publisher SHOULD sign it using Cosign. Cosign stores the
+> signature as a referrer to the skill manifest.
+
+So the spec signs the **manifest** digest and keeps the signature beside the artifact, found
+through the referrers API. diderot signs the **content** digest and carries the bundle inside the
+artifact, in a manifest annotation. To diderot a skill signed the spec's way is unsigned, which is
+why Valentin's reproduction needs `--no-pin-signer`.
+
+Claude laid out the two models side by side and was about to propose the referrers lookup, with a
+fallback to cosign's `.sig` tags, when Sun stopped it: *we've already had a discussion about
+referrers, I think; look in the earlier making-of.* We had, in [part eight](08-storing-a-signature.md).
+diderot started with exactly the spec's model, ran into ghcr.io answering `404` on the referrers
+endpoint, and then dropped the whole machinery when a review question showed it was the price of
+signing the container instead of the content. That chapter had already warned that borrowing
+cosign's tag name is not interoperability, since `cosign verify` wants cosign's payload too.
+
+Sun's second correction was about the `.sig` tags themselves: *doesn't the spec assume the
+registry supports the referrers API? No need for the `.sig` trick, since we only read.* Half
+right, and the half that wasn't is worth keeping. The `.sig` tag is nowhere in the spec, it's
+cosign's older convention, so it can go: an artifact signed that way reads as unsigned. But the
+spec does mention a fallback in its §10, the referrers tag schema `sha256-<digest>`, and reading
+it is one GET. The race the distribution spec warns about is a writer's problem, and a reader has
+none of it. One more thing turned up there: the spec's §10 table says ghcr.io supports the
+referrers API. Part eight measured the opposite on digests that had no referrers and left the
+question unproven. It is still open, and it now has a reason to be settled.
+
+## The plan
+
+Sun's position came out of that discussion: diderot should play interoperability. An open spec is
+a good thing to have, and the way to have it go diderot's way is to propose changes to it, not to
+ignore it. Three steps:
+
+1. **Review #90 and improve it on its own branch**, which is the rest of this chapter.
+2. **Propose to the spec** a content signature as an alternative to cosign's, with its pros and
+   cons and why diderot took that road. Both should be allowed.
+3. **Verify the spec's signatures, read only**, against the same `signer:` pin:
+   [#92](https://github.com/sunix/diderot/issues/92). Referrers API, then the `sha256-<hex>`
+   fallback tag, no `.sig`. diderot keeps signing its own way.
+
+## What #90 changes
+
+Start with `OrasClient.cachedPull`. The ORAS SDK only extracts layers annotated
+`io.deis.oras.content.unpack: "true"`. diderot's own pushes have it. The spec's don't, so the SDK
+stored `my-skill.tar.gz` as a file and the `SKILL.md` check failed. #90 reads the manifest first
+and takes another road for that one artifact type:
+
+```java
+Manifest manifest = registry.getManifest(containerRef);
+if (AGENT_SKILLS_ARTIFACT_TYPE.equals(manifest.getArtifactTypeAsString())) {
+    pullAgentSkill(registry, containerRef, manifest, pulling);
+} else {
+    registry.pullArtifact(containerRef, pulling, true);
+}
+if (!holdsSkill(pulling)) {
+    deleteRecursively(pulling);
+    throw new NotASkillException("no SKILL.md in " + ref);
+}
+Files.move(pulling, content, StandardCopyOption.ATOMIC_MOVE);
+```
+
+Look at the last check before the move. It fixes something the issue only mentioned in passing: a
+pull with no `SKILL.md` used to be cached anyway, under its digest. A digest-addressed slot is
+never pulled again, so every later run got the same refusal until someone found
+`~/.cache/diderot/oci` and deleted it. Now nothing without a `SKILL.md` reaches the cache.
+
+The lines just above, at the top of `cachedPull`, handle the users who already hit #88:
+
+```java
+if (Files.isDirectory(content) && !holdsSkill(content)) {
+    // diderot 0.9.0 and earlier cached Agent Skills artifacts as their unextracted tarball
+    deleteRecursively(content);
+}
+```
+
+Without it, 0.9.0's cached tarball would be served from the slot and locked as the skill's content,
+with no error at all. The test starts from exactly that slot, which is why its assertion message
+talks about "the tarball an older diderot cached".
+
+`pullAgentSkill` itself downloads the one content layer and checks it against the digest in the
+manifest before anything is extracted. A layer swapped in the registry fails there:
+
+```java
+registry.fetchBlob(ref.withDigest(digest), blob);
+String actual = SupportedAlgorithm.fromDigest(digest).digest(blob);
+if (!digest.equals(actual)) {
+    throw new IOException("Layer digest mismatch in " + ref + ": expected " + digest
+            + ", got " + actual);
+}
+```
+
+`push` didn't change. diderot reads the spec's format and still writes its own.
+
+## What the review checked, and what held
+
+Valentin's description claims the extraction keeps the SDK's path-traversal and symlink checks.
+That claim is the one that matters for someone else's tarball, so Claude read it in the SDK's
+sources instead of taking it. `ArchiveUtils.untar` checks every entry before it writes:
+
+```java
+static void ensureSafeEntry(ArchiveEntry entry, Path target) throws IOException {
+    // Prevent path traversal attacks
+    Path outputPath = target.resolve(entry.getName()).normalize();
+    Path normalizedTarget = target.toAbsolutePath().normalize();
+    if (!outputPath.startsWith(normalizedTarget)) {
+        throw new IOException("Entry is outside of the target dir: " + target);
+    }
+}
+```
+
+and does the same for a symlink's target before creating it (`ensureSafeSymlinkTarget`). So the
+claim holds. Reading it also showed two things the claim doesn't cover.
+
+## A tarball left behind on every pull
+
+The PR called `ArchiveUtils.uncompressuntar(blob, dest, Const.DEFAULT_BLOB_DIR_MEDIA_TYPE)`. Two
+things in that call needed a second look. The media type is the standard OCI one, not the
+layer's, because the SDK picks its decompressor by media type and rejects the Agent Skills one.
+And `uncompressuntar` doesn't stream: it decompresses into a temp file, then untars that file.
+
+```java
+LocalPath tar = uncompress(Files.newInputStream(path), mediaType);
+untar(tar.getPath(), target);
+```
+
+`uncompress` creates the file with `Files.createTempFile("oras", ".tar")`, and nothing deletes it.
+The first run of the OCI tests on the branch, seven tests, left this in `/tmp`:
+
+```console
+$ ls /tmp/oras*.tar | wc -l
+22
+```
+
+Counting test by test settled where they came from: the Agent Skills test added one, the
+round trip of diderot's own format added two. The second number is the SDK's own push and pull,
+not this PR, and it's left for later. The first is the new code, and a test can catch it.
+
+The test compares the temp directory before and after one pull, keeping only what the pull added
+so the failure names the file:
+
+```java
+List<String> before = orasTempTars();
+oras.cachedPull(repository, oras.resolveDigest(repository + ":1.0.0"));
+
+List<String> leftBehind = orasTempTars().stream().filter(n -> !before.contains(n)).toList();
+assertEquals(List.of(), leftBehind, "a pull leaves no decompressed tar in java.io.tmpdir");
+```
+
+```console
+[ERROR]   OciRoundTripTest.pullingAnAgentSkillLeavesNothingInTheTempDirectory:225 a pull leaves no decompressed tar in java.io.tmpdir ==> expected: <[]> but was: <[oras14482691261973899098.tar]>
+```
+
+The SDK has a public `untar(InputStream, Path)`, and the checks above live there. A
+`GZIPInputStream` over the downloaded blob feeds it directly. No temp file, and no media type to
+rename, since the decompressor is no longer chosen by name:
+
+```java
+try (InputStream tar = new GZIPInputStream(Files.newInputStream(blob))) {
+    ArchiveUtils.untar(tar, dest);
+}
+```
+
+## A refusal that didn't say why
+
+The second thing is the message. Every diderot command ends the same way when something throws:
+
+```java
+} catch (Exception e) {
+    spec.commandLine().getErr().println("error: " + e.getMessage());
+```
+
+and `untar` wraps everything, a path-traversal refusal included, in
+`OrasException("Failed to extract tar.gz file", e)`. So a hostile archive was refused, which is the
+part that matters, and the user read `error: Failed to extract tar.gz file`. The reason, and which
+artifact it was, sat in a cause nobody prints.
+
+The test builds that archive. It has a valid `SKILL.md` and one entry that climbs two levels out of
+the skill directory:
+
+```java
+pushAgentSkillsArtifact(repository, "1.0.0", tarGz(Map.of(
+        "escape/SKILL.md", "---\nname: escape\n---\n",
+        "escape/../../escaped.txt", "written outside the cache slot\n")));
+…
+assertTrue(e.getMessage().contains("outside"), "the refusal says why: " + e.getMessage());
+assertTrue(e.getMessage().contains(repository), "and names the artifact: " + e.getMessage());
+```
+
+It also checks that `escaped.txt` exists nowhere and that nothing was cached. Those two assertions
+pass before the fix as well: the SDK already refused the entry. They are there to keep the claim
+from the PR's description true. What fails before the fix is the message:
+
+```console
+[ERROR]   OciRoundTripTest.refusesAnAgentSkillsTarballThatEscapesItsDirectory:245 the refusal says why: Failed to extract tar.gz file ==> expected: <true> but was: <false>
+```
+
+The fix unwraps the SDK's exception where the artifact's name is still known:
+
+```java
+} catch (OrasException e) {
+    // The SDK's message is "Failed to extract tar.gz file"; why is in the cause.
+    String why = e.getCause() != null ? e.getCause().getMessage() : e.getMessage();
+    throw new IOException("Refusing the content of " + ref + ": " + why, e);
+}
+```
+
+so the user now reads `Refusing the content of <repository>@<digest>: Entry is outside of the target
+dir: …`.
+
+## Proof
+
+Back on the branch, with both fixes in, the PR's test from the top of this chapter and the two new
+ones run in the same class as the rest of the OCI round trips:
+
+```console
+$ ./mvnw test -Dtest=OciRoundTripTest
+[INFO] Tests run: 9, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 4.088 s -- in org.sunix.diderot.oci.OciRoundTripTest
+[INFO] BUILD SUCCESS
+```
+
+`pullsASkillPublishedInTheAgentSkillsFormat` is the one that failed on `main` with the issue's own
+error. It now locks the published directory's tree digest, installs it, and gets a clean `status`.
+The two others were red a few minutes earlier on the PR's code, with the outputs shown above.
+
+The fix went onto Valentin's branch as its own commit, followed by a merge of `main`, not a
+rebase. #91 had rewritten the README's roadmap, and the merge let #88 move to "Done" and #92 take
+its place in "Next" without force-pushing someone else's branch.
+
+## What this leaves open
+
+**The spec proposal**, step two of the plan. It needs a canonical content digest that isn't
+diderot's own `diderot-content-v1`, and it should argue from the spec itself. Its design goal 3
+says the OCI packaging must be invisible once extracted, while its goal 4 signs that packaging, so
+a skill on disk can no longer be checked. The proposal is not to replace cosign but to allow a
+content signature next to it.
+
+**Reading the spec's signatures**, step three, is [#92](https://github.com/sunix/diderot/issues/92).
+It starts with a measurement rather than code: sign a `skills-oci` artifact with current cosign and
+see what lands where on zot and on ghcr.io. That measurement also settles the referrers question
+part eight left open.
+
+**The SDK's own temp files.** diderot's format still goes through `pullArtifact` and `pushArtifact`,
+which leave their `oras*.tar` files the same way. That belongs upstream, in oras-java.
+
+**The port mapping.** Valentin ran the registry tests with podman 4.9.3, which rejects
+`-p 127.0.0.1:0:5000`. Valentin used `127.0.0.1::5000` locally and kept it out of the PR. It works with
+Docker here. Supporting both is a small change for another PR.
