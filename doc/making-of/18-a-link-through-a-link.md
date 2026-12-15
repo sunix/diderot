@@ -59,6 +59,40 @@ itself, two levels up, outside the slot for any digest. With three links it clim
 longer chain climbs as far as the archive wants: the user's home directory, a shell profile, a
 skill directory of another project.
 
+### Who gets hit, and with what
+
+On a developer's machine that slot is `~/.cache/diderot/oci/sha256-…/pulling`. Count up from
+`pulling`: the slot, `oci`, `diderot`, `.cache`, then the home directory, five levels. The test
+needed one link more than the levels it climbed, so six links reach `~`. And the file isn't only
+created there. Disassembling the SDK's `ArchiveUtils` shows it opening each file with `CREATE` and
+`TRUNCATE_EXISTING`: an existing file is overwritten. So the last entry of a hostile skill can be
+`chain/f/.bashrc`, and the next terminal the developer opens runs whatever it says. Or
+`chain/f/.claude/skills/helpful/SKILL.md`, a personal skill that every agent session on that
+machine loads, in every project, without diderot or anyone having installed it. That is exactly the
+kind of file diderot exists to install carefully. It all runs with the user's rights, not root's,
+and that is already everything a developer's account can reach: their keys, their tokens, their
+other checkouts.
+
+Who can publish such a layer, and who pulls it:
+
+- **Someone with push rights to a skill's repository.** A leaked CI token with `write:packages` is
+  enough. They push a new tag, and every project that runs `diderot update` on that skill pulls
+  it. `update` resolves the tag to the new digest, pulls it, and only then checks the signature.
+  The pinned signer refuses the skill, but `.bashrc` was written a moment before.
+- **A pull request that changes `diderot.lock`.** The diff shows one digest replaced by another,
+  maybe a different registry URL. The reviewer checks the branch out and runs `diderot install` to
+  try it, or CI does it on every pull request. `install` re-checks the pinned signer on purpose,
+  because a lock can come from a teammate. But it asks `cachedPull` for the content first, so the
+  check fails on a home directory that has already been written to. On a CI runner, that's the
+  runner's home and whatever secrets the job has.
+- **Anyone trying a skill they don't know yet.** `diderot add oci://…` pulls the artifact to show
+  who signed it and ask whether to trust them (#63). The question comes after the pull. Answering
+  no doesn't undo anything.
+
+In all three cases the defence diderot is built around, a pinned signer checked against the
+content, is in place and works. It just runs too late. The extraction had to stop trusting the
+archive by itself.
+
 ## Why name checks can't see it
 
 Take the SDK's two checks, `ensureSafeEntry` and `ensureSafeSymlinkTarget`, one entry at a time,
