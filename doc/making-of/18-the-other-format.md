@@ -334,3 +334,77 @@ which leave their `oras*.tar` files the same way. That belongs upstream, in oras
 **The port mapping.** Valentin ran the registry tests with podman 4.9.3, which rejects
 `-p 127.0.0.1:0:5000`. Valentin used `127.0.0.1::5000` locally and kept it out of the PR. It works with
 Docker here. Supporting both is a small change for another PR.
+
+## What Copilot saw, and the review didn't
+
+A few hours later Copilot reviewed #90 too, with three comments. The first one reverses a
+conclusion above. "So the claim holds," the review said, after reading the SDK's
+`ensureSafeEntry` and `ensureSafeSymlinkTarget`. It doesn't. `a -> ..`, `b -> a/..`, then
+`b/payload`: each name normalizes to a path inside, but on disk `b` goes through `a`, and `payload`
+lands above the extraction directory. The SDK checks names, the filesystem follows links. Checked
+against `main`, diderot's own format had the same hole, in 0.9.0 as released, so the fix went into
+its own pull request, [#94](https://github.com/sunix/diderot/pull/94), and its story is
+[part 19](19-a-link-through-a-link.md). Once #94 is merged, the Agent Skills format will go through
+the same extractor.
+
+The two other comments concern this pull request's own code, and both were right.
+
+**An image index stopped pulling.** #90 read the manifest first, and `getManifest` refuses an index,
+while the `pullArtifact` it replaced walks one. The test publishes a skill in diderot's format,
+wraps it in an index written by hand, and pulls the index:
+
+```java
+String manifestDigest = oras.push(skillDir, repository + ":manifest");
+String indexDigest = pushIndexByHand(repository, "1.0.0", manifestDigest);
+
+Path content = oras.cachedPull(repository, indexDigest);
+
+assertEquals("---\nname: indexed\n---\n", Files.readString(content.resolve("SKILL.md")));
+```
+
+```console
+[ERROR]   OciRoundTripTest.pullsASkillPublishedBehindAnImageIndex:271 » Oras Expected manifest but got index. Probably a multi-platform image instead of artifact
+```
+
+`skillLayers` now looks at the descriptor's media type before reading any manifest, and sends an
+index to `pullArtifact` as before:
+
+```java
+String mediaType = registry.getDescriptor(ref).getMediaType();
+if (Const.DEFAULT_INDEX_MEDIA_TYPE.equals(mediaType) || Const.DOCKER_INDEX_MEDIA_TYPE.equals(mediaType)) {
+    return null;
+}
+```
+
+**A layer that isn't gzip.** `new GZIPInputStream(Files.newInputStream(blob))` throws from the
+constructor when the header is wrong, before the file stream is ever owned by the try, so the
+stream stays open. The message was the JDK's alone, `Not in GZIP format`, without the artifact. For
+an empty layer it was `null`, since `EOFException` has no message, and the CLI would have printed
+`error: null`:
+
+```console
+[ERROR]   OciRoundTripTest.aLayerThatIsNotGzipIsRefusedNamingTheArtifact:292 not-gzip: the message names the artifact: Not in GZIP format ==> expected: <true> but was: <false>
+```
+
+Two resources in the try, and a reason when the exception has none:
+
+```java
+try (InputStream raw = Files.newInputStream(blob); InputStream tar = new GZIPInputStream(raw)) {
+    ArchiveUtils.untar(tar, dest);
+} catch (IOException | OrasException e) {
+    Throwable reason = e instanceof OrasException && e.getCause() != null ? e.getCause() : e;
+    String why = reason.getMessage() != null ? reason.getMessage()
+            : "not a readable tar+gzip layer (" + reason.getClass().getSimpleName() + ")";
+    throw new IOException("Refusing the content of " + ref + ": " + why, e);
+}
+```
+
+Both red lines come from the `OrasClient` this branch had before the fix. With it:
+
+```console
+$ ./mvnw test -Dtest=OciRoundTripTest
+[INFO] Tests run: 11, Failures: 0, Errors: 0, Skipped: 0
+```
+
+`ArchiveUtils.untar` is still the one extracting here. It's the line #94 replaces once this branch
+merges `main` again.
