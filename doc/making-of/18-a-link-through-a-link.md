@@ -1,6 +1,6 @@
 # A link through a link
 
-*Part nineteen of [diderot's making-of](../../MAKING-OF.md): a review comment on someone else's
+*Part eighteen of [diderot's making-of](../../MAKING-OF.md): a review comment on someone else's
 pull request turns out to describe a hole in diderot itself, released in 0.9.0. Three symlinks are
 enough to make a pull write wherever they climb, before any signer is checked. The fix gets its own
 pull request, so that it can be released on its own.*
