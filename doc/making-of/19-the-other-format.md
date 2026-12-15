@@ -1,6 +1,6 @@
 # Reading the other format
 
-*Part eighteen of [diderot's making-of](../../MAKING-OF.md): the first contribution from outside,
+*Part nineteen of [diderot's making-of](../../MAKING-OF.md): the first contribution from outside,
 [#90](https://github.com/sunix/diderot/pull/90) by Valentin Delaye (it supersedes #89, a first try), lets diderot install skills
 published in the Agent Skills OCI format. Its review turned into a question bigger than the code:
 there is now an open specification for skills in OCI registries, it signs differently from diderot,
@@ -344,7 +344,7 @@ conclusion above. "So the claim holds," the review said, after reading the SDK's
 lands above the extraction directory. The SDK checks names, the filesystem follows links. Checked
 against `main`, diderot's own format had the same hole, in 0.9.0 as released, so the fix went into
 its own pull request, [#94](https://github.com/sunix/diderot/pull/94), and its story is
-[part 19](19-a-link-through-a-link.md). Once #94 is merged, the Agent Skills format will go through
+[part 18](18-a-link-through-a-link.md). Once #94 is merged, the Agent Skills format will go through
 the same extractor.
 
 The two other comments concern this pull request's own code, and both were right.

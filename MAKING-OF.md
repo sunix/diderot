@@ -125,7 +125,7 @@ chapter so each stays a readable size. Updated on request as the work progresses
     request, so a release doesn't wait on a feature. Then the SDK's own critical advisory for the
     same hole, fixed ten weeks before 0.9.0, an upgrade that turns out to be the only fix for
     skills behind an index, and Dependabot.
-18. [Reading the other format](doc/making-of/18-the-other-format.md) — the first contribution from
+19. [Reading the other format](doc/making-of/19-the-other-format.md) — the first contribution from
     outside: Valentin Delaye's #90 lets diderot install skills published in the Agent Skills OCI
     format, which turned out to be an open specification with two implementations. A cache that
     kept serving a refusal, a tarball left in `/tmp` on every pull, a hostile archive refused
