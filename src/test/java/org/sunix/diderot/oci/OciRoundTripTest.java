@@ -205,6 +205,77 @@ class OciRoundTripTest {
         assertEquals(0, workspace.status(null));
     }
 
+    /**
+     * The SDK's {@code uncompressuntar} decompresses into a {@code oras*.tar} temp file it never
+     * deletes: one left behind in the temp directory per pull, for as long as the machine lives.
+     */
+    @Test
+    void pullingAnAgentSkillLeavesNothingInTheTempDirectory() throws Exception {
+        Path skillDir = tmp.resolve("no-leak-src/no-leak");
+        Files.createDirectories(skillDir);
+        Files.writeString(skillDir.resolve("SKILL.md"), "---\nname: no-leak\n---\n");
+        String repository = registryHostPort + "/skills/no-leak";
+        pushAgentSkillsArtifact(repository, "1.0.0", tarGz(skillDir));
+        OrasClient oras = new OrasClient(tmp.resolve("oci-cache-no-leak"));
+
+        List<String> before = orasTempTars();
+        oras.cachedPull(repository, oras.resolveDigest(repository + ":1.0.0"));
+
+        List<String> leftBehind = orasTempTars().stream().filter(n -> !before.contains(n)).toList();
+        assertEquals(List.of(), leftBehind, "a pull leaves no decompressed tar in java.io.tmpdir");
+    }
+
+    /**
+     * Someone else's tarball is extracted, so an entry climbing out of the skill directory must be
+     * refused, with the reason in the message: the CLI prints the message and nothing else.
+     */
+    @Test
+    void refusesAnAgentSkillsTarballThatEscapesItsDirectory() throws Exception {
+        String repository = registryHostPort + "/skills/escape";
+        pushAgentSkillsArtifact(repository, "1.0.0", tarGz(Map.of(
+                "escape/SKILL.md", "---\nname: escape\n---\n",
+                "escape/../../escaped.txt", "written outside the cache slot\n")));
+        Path cache = tmp.resolve("oci-cache-escape");
+        OrasClient oras = new OrasClient(cache);
+        String digest = oras.resolveDigest(repository + ":1.0.0");
+
+        var e = org.junit.jupiter.api.Assertions.assertThrows(Exception.class,
+                () -> oras.cachedPull(repository, digest));
+
+        assertTrue(e.getMessage().contains("outside"), "the refusal says why: " + e.getMessage());
+        assertTrue(e.getMessage().contains(repository), "and names the artifact: " + e.getMessage());
+        try (var found = Files.walk(tmp)) {
+            assertTrue(found.noneMatch(p -> p.getFileName().toString().equals("escaped.txt")),
+                    "nothing was written outside the skill directory");
+        }
+        assertTrue(Files.notExists(cache.resolve(digest.replace(':', '-')).resolve("content")),
+                "and nothing was cached");
+    }
+
+    private static List<String> orasTempTars() throws Exception {
+        try (var files = Files.list(Path.of(System.getProperty("java.io.tmpdir")))) {
+            return files.map(p -> p.getFileName().toString())
+                    .filter(n -> n.startsWith("oras") && n.endsWith(".tar"))
+                    .sorted().toList();
+        }
+    }
+
+    /** A tar+gzip of the given entries, names written as is: the way to build a hostile archive. */
+    private static byte[] tarGz(Map<String, String> entries) throws Exception {
+        var bytes = new ByteArrayOutputStream();
+        try (var tar = new TarArchiveOutputStream(new GZIPOutputStream(bytes))) {
+            for (var file : new java.util.TreeMap<>(entries).entrySet()) {
+                byte[] data = file.getValue().getBytes(StandardCharsets.UTF_8);
+                var entry = new TarArchiveEntry(file.getKey());
+                entry.setSize(data.length);
+                tar.putArchiveEntry(entry);
+                tar.write(data);
+                tar.closeArchiveEntry();
+            }
+        }
+        return bytes.toByteArray();
+    }
+
     private static byte[] tarGz(Path dir) throws Exception {
         var bytes = new ByteArrayOutputStream();
         try (var tar = new TarArchiveOutputStream(new GZIPOutputStream(bytes));

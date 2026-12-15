@@ -1,6 +1,7 @@
 package org.sunix.diderot.oci;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -10,6 +11,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.zip.GZIPInputStream;
 
 import org.sunix.diderot.core.GitTreeHasher;
 
@@ -20,8 +22,8 @@ import land.oras.Layer;
 import land.oras.Manifest;
 import land.oras.Registry;
 import land.oras.Tags;
+import land.oras.exception.OrasException;
 import land.oras.utils.ArchiveUtils;
-import land.oras.utils.Const;
 import land.oras.utils.SupportedAlgorithm;
 
 /**
@@ -128,8 +130,11 @@ public class OrasClient {
 
     /**
      * The ORAS SDK only unpacks layers annotated {@code io.deis.oras.content.unpack}, which this
-     * format does not set. Extraction passes the standard OCI tar+gzip media type because the SDK
-     * chooses the decompressor by media type and rejects the Agent Skills one.
+     * format does not set, so the layer is fetched, checked against its digest, and extracted here.
+     *
+     * <p>Decompression is a plain {@link GZIPInputStream} fed to the SDK's {@code untar}, which keeps
+     * its path-traversal and symlink checks. {@code uncompressuntar} would need the media type
+     * renamed to one it knows, and it leaves its decompressed {@code oras*.tar} in the temp directory.
      */
     private static void pullAgentSkill(Registry registry, ContainerRef ref, Manifest manifest, Path dest)
             throws IOException {
@@ -149,7 +154,13 @@ public class OrasClient {
                 throw new IOException("Layer digest mismatch in " + ref + ": expected " + digest
                         + ", got " + actual);
             }
-            ArchiveUtils.uncompressuntar(blob, dest, Const.DEFAULT_BLOB_DIR_MEDIA_TYPE);
+            try (InputStream tar = new GZIPInputStream(Files.newInputStream(blob))) {
+                ArchiveUtils.untar(tar, dest);
+            } catch (OrasException e) {
+                // The SDK's message is "Failed to extract tar.gz file"; why is in the cause.
+                String why = e.getCause() != null ? e.getCause().getMessage() : e.getMessage();
+                throw new IOException("Refusing the content of " + ref + ": " + why, e);
+            }
         } finally {
             Files.deleteIfExists(blob);
         }
