@@ -117,7 +117,7 @@ chapter so each stays a readable size. Updated on request as the work progresses
     0.9.0 release in the middle, part 16's native receipt proven with the real one-liner, an
     asciinema recording that starts on the demo and is read without a terminal, the signer question
     asked live instead of `-y`, and the presenter's git identity set off screen.
-18. [Reading the other format](doc/making-of/18-the-other-format.md) — the first contribution from
+19. [Reading the other format](doc/making-of/19-the-other-format.md) — the first contribution from
     outside: Valentin Delaye's #90 lets diderot install skills published in the Agent Skills OCI
     format, which turned out to be an open specification with two implementations. A cache that
     kept serving a refusal, a tarball left in `/tmp` on every pull, a hostile archive refused
