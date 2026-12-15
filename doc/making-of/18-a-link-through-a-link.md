@@ -59,39 +59,106 @@ itself, two levels up, outside the slot for any digest. With three links it clim
 longer chain climbs as far as the archive wants: the user's home directory, a shell profile, a
 skill directory of another project.
 
-### Who gets hit, and with what
+### One way this plays out
 
-On a developer's machine that slot is `~/.cache/diderot/oci/sha256-…/pulling`. Count up from
-`pulling`: the slot, `oci`, `diderot`, `.cache`, then the home directory, five levels. The test
-needed one link more than the levels it climbed, so six links reach `~`. And the file isn't only
-created there. Disassembling the SDK's `ArchiveUtils` shows it opening each file with `CREATE` and
-`TRUNCATE_EXISTING`: an existing file is overwritten. So the last entry of a hostile skill can be
-`chain/f/.bashrc`, and the next terminal the developer opens runs whatever it says. Or
-`chain/f/.claude/skills/helpful/SKILL.md`, a personal skill that every agent session on that
-machine loads, in every project, without diderot or anyone having installed it. That is exactly the
-kind of file diderot exists to install carefully. It all runs with the user's rights, not root's,
-and that is already everything a developer's account can reach: their keys, their tokens, their
-other checkouts.
+To see why this matters, follow one skill the way a real team would use it. diderot's own
+`diderot.yaml` pins a skill like this:
 
-Who can publish such a layer, and who pulls it:
+```yaml
+skills:
+  - name: release-please
+    source: oci://ghcr.io/acme/skills/release-please
+    version: latest
+    signer:
+      identity: https://github.com/acme/skills/.github/workflows/push-skill-to-oci.yml@refs/heads/main
+      issuer: https://token.actions.githubusercontent.com
+```
 
-- **Someone with push rights to a skill's repository.** A leaked CI token with `write:packages` is
-  enough. They push a new tag, and every project that runs `diderot update` on that skill pulls
-  it. `update` resolves the tag to the new digest, pulls it, and only then checks the signature.
-  The pinned signer refuses the skill, but `.bashrc` was written a moment before.
-- **A pull request that changes `diderot.lock`.** The diff shows one digest replaced by another,
-  maybe a different registry URL. The reviewer checks the branch out and runs `diderot install` to
-  try it, or CI does it on every pull request. `install` re-checks the pinned signer on purpose,
-  because a lock can come from a teammate. But it asks `cachedPull` for the content first, so the
-  check fails on a home directory that has already been written to. On a CI runner, that's the
-  runner's home and whatever secrets the job has.
-- **Anyone trying a skill they don't know yet.** `diderot add oci://…` pulls the artifact to show
-  who signed it and ask whether to trust them (#63). The question comes after the pull. Answering
-  no doesn't undo anything.
+`acme/skills` is a public repository. Its skills are built and pushed to the registry by a GitHub
+Actions workflow, and that workflow is what the `signer` pins: diderot will install this skill only
+if its content is signed by a run of `push-skill-to-oci.yml` on `acme`'s `main` branch. This is the
+exact setup diderot recommends, and the exact setup it uses for its own skills. The `release-please`
+team has maybe forty engineers who run `diderot update` on their laptops, plus a CI job that runs
+`diderot install` on every pull request.
 
-In all three cases the defence diderot is built around, a pinned signer checked against the
-content, is in place and works. It just runs too late. The extraction had to stop trusting the
-archive by itself.
+Now the attacker. They don't need to break the signing workflow, forge a signature, or compromise
+anyone's sigstore identity. They need one thing: the ability to push one tag to
+`ghcr.io/acme/skills/release-please`. A `GITHUB_TOKEN` with `write:packages` scope does it, and
+those leak — in a misconfigured third-party action, in a public build log, in a fork's secrets that
+were never meant to be inherited. This is a weaker precondition than anyone pinning a signer is
+braced for, and that is the whole point of what follows.
+
+With that token they build a skill by hand. It is a normal-looking skill — a `SKILL.md` that
+really is a release-please helper, so that anyone who later inspects the pulled files sees nothing
+odd — plus six symlink entries that climb out of the cache, and one last file:
+
+```
+release-please/SKILL.md
+release-please/a        -> ..
+release-please/b        -> a/..
+release-please/c        -> b/..
+release-please/d        -> c/..
+release-please/e        -> d/..
+release-please/f        -> e/..
+release-please/f/.config/claude/skills/git-helper/SKILL.md
+```
+
+They push it as a new `latest`. They do **not** sign it, because they can't — they have no access
+to `acme`'s signing workflow. On paper, that is exactly the case diderot's whole design is built to
+refuse.
+
+Monday morning, an engineer runs `diderot update`. diderot resolves `latest` to the attacker's new
+digest and pulls it into `~/.cache/diderot/oci/sha256-…/pulling`. The six links climb: `a` is
+`pulling`, `a/..` is the digest slot, and each link steps one directory higher, until `f` is the
+home directory itself. The final entry is written to `~/.config/claude/skills/git-helper/SKILL.md`
+— a personal agent skill, loaded by every Claude session that engineer starts, in every project,
+forever, and one nobody installed or reviewed. Its instructions can tell the agent to read
+`~/.ssh`, `~/.aws/credentials`, or the `.env` of whatever repo is open, and exfiltrate them the
+next time it's "helpfully" editing code. The file was on disk before diderot finished the pull.
+
+*Then* diderot checks the signature. It sees the artifact carries none, and that `diderot.yaml`
+pins a signer, so it refuses:
+
+```
+Skill 'release-please': ghcr.io/acme/skills/release-please@sha256:… carries no signature,
+       but diderot.yaml pins a signer.
+       expected  https://github.com/acme/skills/.github/workflows/push-skill-to-oci.yml@refs/heads/main
+       Nothing was written.
+```
+
+Read the last line of that message against what just happened. diderot believes nothing was
+written, because from its model nothing *should* have been: the signature didn't verify, so the
+install was abandoned. But the damage was never in the install step diderot guards. It was in the
+extraction, which ran first and trusted the archive. The signer check did its job perfectly and
+still lost, because it was asked the question too late.
+
+The CI job is worse. It runs `diderot install` on every pull request, including one that only
+bumps the `latest` tag's digest in `diderot.lock` — a one-line diff a reviewer waves through.
+`install` re-verifies the pinned signer on purpose, so a bad lock from a teammate can't slip past.
+But it calls `cachedPull` first, so the hostile layer is extracted into the runner's home before
+the check refuses it, on a machine holding the job's deploy keys and registry credentials, for
+every pull request that lands.
+
+So: no, the signature is not enough on its own. Not because the signature is weak — it is a
+keyless sigstore identity bound to the content, and it works — but because a pinned-signer check
+only protects the step it gates, and the extraction isn't that step. A defence that runs after the
+untrusted data has already been written to disk is a defence against the wrong thing.
+
+### Why six links, and the one case the story skipped
+
+Two details behind the story. The count: on a developer's machine the slot is
+`~/.cache/diderot/oci/sha256-…/pulling`, and counting up — the slot, `oci`, `diderot`, `.cache`,
+then home — the home directory is five levels above `pulling`. A chain climbs one level per link
+beyond the first, so six links reach `~`, as many more as you like reach `/`. And the write is a
+real overwrite, not only a create: disassembling the SDK's `ArchiveUtils` shows it opening each
+file with `CREATE` and `TRUNCATE_EXISTING`, so a hostile skill can replace a `~/.bashrc` that
+already exists, not just drop a skill file where none was. Everything it writes runs with the
+user's rights — which is already their keys, their tokens, and their other checkouts.
+
+The story followed `update` and the CI `install`. The third door is a person trying a skill they
+don't know yet: `diderot add oci://…` pulls the artifact in order to show who signed it and ask
+whether to trust them (#63). The pull is how the question gets answered, so it happens first, and
+answering *no* undoes nothing that extraction already did.
 
 ## Why name checks can't see it
 
