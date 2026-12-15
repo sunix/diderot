@@ -1,6 +1,7 @@
 package org.sunix.diderot.oci;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -10,15 +11,19 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.zip.GZIPInputStream;
 
 import org.sunix.diderot.core.GitTreeHasher;
 
 import land.oras.Annotations;
 import land.oras.ArtifactType;
 import land.oras.ContainerRef;
+import land.oras.Layer;
 import land.oras.Manifest;
 import land.oras.Registry;
 import land.oras.Tags;
+import land.oras.utils.Const;
+import land.oras.utils.SupportedAlgorithm;
 
 /**
  * The OCI counterpart of GitCli: the only class that talks to container registries, built on the
@@ -81,10 +86,74 @@ public class OrasClient {
             deleteRecursively(pulling);
             Files.createDirectories(pulling);
             String ref = repository + "@" + digest;
-            registryFor(ref).pullArtifact(ContainerRef.parse(ref), pulling, true);
+            Registry registry = registryFor(ref);
+            ContainerRef containerRef = ContainerRef.parse(ref);
+            List<Layer> layers = skillLayers(registry, containerRef);
+            if (layers == null) {
+                registry.pullArtifact(containerRef, pulling, true);
+            } else {
+                for (Layer layer : layers) {
+                    extractLayer(registry, containerRef, layer, pulling);
+                }
+            }
             Files.move(pulling, content, StandardCopyOption.ATOMIC_MOVE);
         }
         return contentRoot(content);
+    }
+
+    /**
+     * The layers of a diderot skill, which diderot extracts itself, or {@code null} for anything
+     * else, which goes through the SDK's {@code pullArtifact} as before. That includes an image
+     * index, which {@code getManifest} would refuse while {@code pullArtifact} walks it.
+     *
+     * <p>Extracting here rather than in the SDK is about whose tarball this is: anyone who can push
+     * to the registry, and it is extracted before any signer is checked. The SDK's {@code untar}
+     * checks entry names, and chained symlinks get past that (see {@link SkillArchive}).
+     */
+    private static List<Layer> skillLayers(Registry registry, ContainerRef ref) throws IOException {
+        String mediaType = registry.getDescriptor(ref).getMediaType();
+        if (Const.DEFAULT_INDEX_MEDIA_TYPE.equals(mediaType) || Const.DOCKER_INDEX_MEDIA_TYPE.equals(mediaType)) {
+            return null;
+        }
+        Manifest manifest = registry.getManifest(ref);
+        if (!SKILL_ARTIFACT_TYPE.equals(manifest.getArtifactTypeAsString())) {
+            return null;
+        }
+        List<Layer> all = manifest.getLayers() == null ? List.of() : manifest.getLayers();
+        List<Layer> unpacked = all.stream()
+                .filter(layer -> layer.getAnnotations() != null
+                        && "true".equals(layer.getAnnotations().get(Const.ANNOTATION_ORAS_UNPACK)))
+                .toList();
+        for (Layer layer : unpacked) {
+            if (!layer.getMediaType().endsWith("tar+gzip")) {
+                throw new IOException("Unsupported layer " + layer.getMediaType() + " in " + ref);
+            }
+        }
+        return unpacked.isEmpty() ? null : unpacked;
+    }
+
+    /** Fetches one tar+gzip layer, checks it against its digest, and extracts it with {@link SkillArchive}. */
+    private static void extractLayer(Registry registry, ContainerRef ref, Layer layer, Path dest) throws IOException {
+        String digest = layer.getDigest();
+        Path blob = Files.createTempFile(dest.getParent(), "layer-", ".tar.gz");
+        try {
+            registry.fetchBlob(ref.withDigest(digest), blob);
+            String actual = SupportedAlgorithm.fromDigest(digest).digest(blob);
+            if (!digest.equals(actual)) {
+                throw new IOException("Layer digest mismatch in " + ref + ": expected " + digest
+                        + ", got " + actual);
+            }
+            // Two resources: if GZIPInputStream rejects the header, the file stream is still closed.
+            try (InputStream raw = Files.newInputStream(blob); InputStream tar = new GZIPInputStream(raw)) {
+                SkillArchive.extract(tar, dest);
+            } catch (IOException e) {
+                String why = e.getMessage() != null ? e.getMessage()
+                        : "not a readable tar+gzip layer (" + e.getClass().getSimpleName() + ")";
+                throw new IOException("Refusing the content of " + ref + ": " + why, e);
+            }
+        } finally {
+            Files.deleteIfExists(blob);
+        }
     }
 
     /**
