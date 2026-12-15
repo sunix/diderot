@@ -5,7 +5,7 @@ and the implementation work — kept here for new contributors, or anyone curiou
 together. Written in a blog-ish style rather than as formal docs, split into one post per
 chapter so each stays a readable size. Updated on request as the work progresses.*
 
-*Last updated: 2026-12-06.*
+*Last updated: 2026-12-15.*
 
 ## Posts
 
@@ -117,3 +117,10 @@ chapter so each stays a readable size. Updated on request as the work progresses
     0.9.0 release in the middle, part 16's native receipt proven with the real one-liner, an
     asciinema recording that starts on the demo and is read without a terminal, the signer question
     asked live instead of `-y`, and the presenter's git identity set off screen.
+19. [Reading the other format](doc/making-of/19-the-other-format.md) — the first contribution from
+    outside: Valentin Delaye's #90 lets diderot install skills published in the Agent Skills OCI
+    format, which turned out to be an open specification with two implementations. A cache that
+    kept serving a refusal, a tarball left in `/tmp` on every pull, a hostile archive refused
+    without saying why. And the bigger question: the spec signs the manifest and keeps the
+    signature beside it, part 8's road not taken, so diderot reads its format, will verify its
+    signatures (#92), and will propose its own way of signing to the spec.
