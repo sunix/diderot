@@ -4,7 +4,7 @@
 >
 > **For:** the [Agent Skills OCI Artifacts Specification](https://github.com/ThomasVitale/agents-skills-oci-artifacts-spec), as an issue, then a PR on its text if welcome.
 >
-> **Context:** [#88](https://github.com/sunix/diderot/issues/88) and [#90](https://github.com/sunix/diderot/pull/90) (diderot reads the spec's format), [#92](https://github.com/sunix/diderot/issues/92) (diderot verifies the spec's signatures), [making-of part 8](../making-of/08-storing-a-signature.md) (why diderot signs content) and [part 18](../making-of/18-the-other-format.md) (how this proposal came about).
+> **Context:** [#88](https://github.com/sunix/diderot/issues/88) and [#90](https://github.com/sunix/diderot/pull/90) (diderot reads the spec's format), [#92](https://github.com/sunix/diderot/issues/92) (diderot verifies the spec's signatures), [making-of part 8](../making-of/08-storing-a-signature.md) (why diderot signs content) and [part 19](../making-of/19-the-other-format.md) (how this proposal came about).
 >
 > Everything below the line is the text meant for the spec's repository.
 
