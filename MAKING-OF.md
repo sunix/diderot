@@ -5,7 +5,7 @@ and the implementation work — kept here for new contributors, or anyone curiou
 together. Written in a blog-ish style rather than as formal docs, split into one post per
 chapter so each stays a readable size. Updated on request as the work progresses.*
 
-*Last updated: 2026-12-06.*
+*Last updated: 2026-12-18.*
 
 ## Posts
 
@@ -117,3 +117,11 @@ chapter so each stays a readable size. Updated on request as the work progresses
     0.9.0 release in the middle, part 16's native receipt proven with the real one-liner, an
     asciinema recording that starts on the demo and is read without a terminal, the signer question
     asked live instead of `-y`, and the presenter's git identity set off screen.
+18. [A link through a link](doc/making-of/18-a-link-through-a-link.md) — Copilot's review of #90
+    describes three symlinks that each resolve inside on paper and, followed on disk, make a pull
+    write outside the cache, before any signer is checked. diderot's own format had the hole too,
+    in 0.9.0, through the SDK's extraction. diderot now extracts its own layers: no entry written
+    through a link, every link resolving inside, the same tree digests as before. Its own pull
+    request, so a release doesn't wait on a feature. Then the SDK's own critical advisory for the
+    same hole, fixed ten weeks before 0.9.0, an upgrade that turns out to be the only fix for
+    skills behind an index, and Dependabot.
