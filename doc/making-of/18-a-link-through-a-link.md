@@ -197,21 +197,116 @@ answering *no* undoes nothing that extraction already did.
 
 ## Why name checks can't see it
 
-Take the SDK's two checks, `ensureSafeEntry` and `ensureSafeSymlinkTarget`, one entry at a time,
-the way they run.
+The two checks aren't diderot's. On `main`, diderot doesn't extract anything itself: `cachedPull`
+hands the whole artifact to the ORAS Java SDK (`land.oras:oras-java-sdk` 0.8.3, which comes in
+through `quarkus-oras`) with one call:
 
-`reference -> ..` has a target of `..`, which normalizes to a path inside, so it passes.
-`examples -> reference/..` reads, as text, as "go into `reference`, then back up" — `reference/..`
-normalizes to `.`, the skill folder itself, inside, so it passes. Every later link cancels out the
-same way on paper, and `shared/.bashrc` normalizes to a path under the skill, inside. Every check
-passes, because every check computes on names.
+```java
+registry.pullArtifact(containerRef, pulling, true);
+```
+
+Inside the SDK, `Registry.pullLayer` downloads each layer, and when the layer carries the
+annotation diderot's push puts on it, `io.deis.oras.content.unpack: "true"`, it unpacks it into
+`pulling` instead of saving it as a file:
+
+```java
+if (Boolean.parseBoolean(layer.getAnnotations().getOrDefault(Const.ANNOTATION_ORAS_UNPACK, "false"))) {
+    LocalPath tempArchive = ArchiveUtils.uncompress(is, layer.getMediaType());
+    …
+    ArchiveUtils.untar(Files.newInputStream(tempArchive.getPath()), path);
+}
+```
+
+`ArchiveUtils.untar` is where both checks live. It reads the tar one entry at a time, and for each
+entry it runs `ensureSafeEntry`, then either creates a symlink, after a second check, or writes a
+file. Trimmed to those lines:
+
+```java
+while ((entry = tais.getNextEntry()) != null) {
+    ensureSafeEntry(entry, target);
+    Path outputPath = target.resolve(entry.getName()).normalize();
+    …
+    Files.createDirectories(outputPath.getParent());
+    if (entry.isSymbolicLink()) {
+        Path linkPath = Paths.get(entry.getLinkName());
+        ensureSafeSymlinkTarget(outputPath, linkPath, target);
+        createSymbolicLink(outputPath, linkPath);
+    } else {
+        try (OutputStream out = Files.newOutputStream(outputPath,
+                CREATE, TRUNCATE_EXISTING, WRITE, LinkOption.NOFOLLOW_LINKS)) {
+            tais.transferTo(out);
+        }
+    }
+}
+```
+
+The first check is about an entry's **name**. It joins the name to the extraction directory,
+`normalize()`s the result, and refuses it if it no longer starts with that directory:
+
+```java
+static void ensureSafeEntry(ArchiveEntry entry, Path target) throws IOException {
+    // Prevent path traversal attacks
+    Path outputPath = target.resolve(entry.getName()).normalize();
+    Path normalizedTarget = target.toAbsolutePath().normalize();
+    if (!outputPath.startsWith(normalizedTarget)) {
+        throw new IOException("Entry is outside of the target dir: " + target);
+    }
+}
+```
+
+That stops the classic attack, the "zip slip": an entry named `../../../../../../.bashrc`
+normalizes to a path above `pulling`, and it's refused.
+
+The second check is about a symlink's **target**. It resolves the target from the folder the link
+will sit in, normalizes that too, and refuses a link that points outside. Its Javadoc names the very
+attack it's there for:
+
+```java
+/**
+ * Ensure that a symlink entry's link target resolves inside the extraction directory.
+ * Stops an archive from planting a symlink that points outside the target tree, which
+ * would otherwise let subsequent regular-file entries write outside the target dir.
+ */
+static void ensureSafeSymlinkTarget(Path outputPath, Path linkTarget, Path target) throws IOException {
+    Path normalizedTarget = target.toAbsolutePath().normalize();
+    Path resolved =
+            (linkTarget.isAbsolute() ? linkTarget : outputPath.getParent().resolve(linkTarget)).normalize();
+    if (!resolved.startsWith(normalizedTarget)) {
+        throw new IOException(
+                "Refusing to create symlink that escapes target dir: " + outputPath + " -> " + linkTarget);
+    }
+}
+```
+
+So `shared -> /home/alice` is refused (absolute, outside), and so is `shared -> ../../../../../..`
+(it normalizes above `pulling`). The SDK did think about symlinks. Both checks are right about every
+entry taken alone.
+
+Now run the hostile skill through them, one entry at a time, the way `untar` does. The extraction
+directory is `pulling`, and every entry sits under `pulling/release-please`:
+
+| entry | check | what `normalize()` computes | verdict |
+|---|---|---|---|
+| `reference -> ..` | `ensureSafeSymlinkTarget` | `pulling/release-please/..` → `pulling` | inside, created |
+| `examples -> reference/..` | `ensureSafeSymlinkTarget` | `pulling/release-please/reference/..` → `pulling/release-please` | inside, created |
+| `templates -> examples/..` | `ensureSafeSymlinkTarget` | `…/release-please/examples/..` → `pulling/release-please` | inside, created |
+| `partials`, `vendor`, `shared` | `ensureSafeSymlinkTarget` | the same, each time | inside, created |
+| `shared/.bashrc` | `ensureSafeEntry` | `pulling/release-please/shared/.bashrc`, unchanged | inside, written |
+
+Every line passes, and the reason is in the middle column. `normalize()` removes a `..` together
+with the name in front of it, as text: `reference/..` disappears, whatever `reference` is. The JDK
+warns about exactly this in `Path.normalize`'s Javadoc: it "does not access the file system", and
+"eliminating `..` and a preceding name from a path may result in the path that locates a different
+file than the original path. This can arise when the preceding name is a symbolic link." Here every
+preceding name is a symbolic link, created by the entry before.
 
 The filesystem doesn't resolve names, it follows links. `reference` *is* `pulling`, so
 `reference/..` is the digest slot, so `examples` is the slot — already one level higher than the
-text said it could reach. Each link steps up once more, until `shared` is the home directory and
-`shared/.bashrc` is written there. The SDK opens the file with `NOFOLLOW_LINKS`, but that guards
-only the last component, `.bashrc`; the links are all in the directories before it, and those it
-walks by name.
+text said it could reach. Each link steps up once more, until `shared` is the home directory. Then
+the last entry: `Files.createDirectories(outputPath.getParent())` goes through `shared` without a
+question, and `newOutputStream` writes `.bashrc` there. Its `NOFOLLOW_LINKS` guards only the last
+component, `.bashrc` itself; the links are all in the directories before it. And `CREATE,
+TRUNCATE_EXISTING` means an existing `~/.bashrc` is replaced, not kept.
 
 All of this happens during `cachedPull`, which `update` runs before it looks at the signature. A
 pinned signer is no protection against what the extraction does.
