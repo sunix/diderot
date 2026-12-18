@@ -3,7 +3,8 @@
 *Part eighteen of [diderot's making-of](../../MAKING-OF.md): a review comment on someone else's
 pull request turns out to describe a hole in diderot itself, released in 0.9.0. Three symlinks are
 enough to make a pull write wherever they climb, before any signer is checked. The fix gets its own
-pull request, so that it can be released on its own.*
+pull request, so that it can be released on its own. And then it turns out the SDK had fixed
+it ten weeks before diderot 0.9.0 shipped, in an advisory nobody here was watching.*
 
 ## The goal
 
@@ -465,3 +466,128 @@ a public issue.
 
 **Indexes still go through the SDK.** Neither diderot nor the Agent Skills tools publish a skill
 as an index. Keeping that path working is about not breaking anyone, not about securing it.
+
+## The advisory nobody read
+
+After all of the above, Sun asked a short question: is there a version of oras-java-sdk where this
+is fixed? There is, and it had been out for a while. The SDK's security advisories, listed by
+`gh api repos/oras-project/oras-java/security-advisories`:
+
+| advisory | published | severity | fixed in | what |
+|---|---|---|---|---|
+| GHSA-f7cp-5f43-6jcx | 2026-09-25 | **critical** | 0.8.5 | "Chained-symlink path traversal in ArchiveUtils.untar/unzip permits arbitrary file write outside the extraction directory", 0.6.4 to 0.8.4 |
+| GHSA-gj7v-c5jj-85cf | 2026-11-08 | medium | 0.9.1 | the SDK sends the registry username and password to other servers when it pushes |
+| GHSA-rpxv-3jvg-xhqw | 2026-11-29 | medium | 0.9.5 | `untar` has no decompression limit |
+
+The first line is this chapter. Two people reported it to oras-java privately, and the fix,
+[oras-java#902](https://github.com/oras-project/oras-java/pull/902), "Resolve symlink containment
+against real filesystem paths", was written by Valentin Delaye, the author of
+[#90](https://github.com/sunix/diderot/pull/90). It shipped in 0.8.5 on 2026-09-25. diderot 0.9.0
+was released on 2026-12-06, ten weeks later, on 0.8.3. Nobody had chosen 0.8.3: it arrives through
+`quarkus-oras` 0.6.4, which pins it, and nothing in this repository watched advisories. GitHub's
+vulnerability alerts were off (`gh api repos/sunix/diderot/vulnerability-alerts` answered `404`),
+and there was no Dependabot. So "Why name checks can't see it" is right about 0.8.3 and wrong as a
+description of the SDK today, and the plan to report the hole to oras-java under "What this leaves
+open" has nothing left to report.
+
+Before trusting the advisory, I ran the same hostile tar through both versions of
+`ArchiveUtils.untar`, outside diderot, a small class on the classpath of each SDK:
+
+```console
+== SDK 0.8.3
+untar returned normally
+payload at: cache/payload
+== SDK 0.10.0
+REFUSED: Failed to extract tar file / Refusing to extract entry that resolves outside target dir through an existing symlink: …/cache/slot/pulling/release-please/templates/payload
+```
+
+### The upgrade
+
+Which `quarkus-oras` brings which SDK, and on which Quarkus, from each release's parent pom:
+
+| quarkus-oras | Quarkus | oras-java-sdk |
+|---|---|---|
+| 0.6.4, until now | 3.37 | 0.8.3 |
+| **0.8.5** | **3.40.2** | **0.10.0** |
+| 0.9.2 | 4.0.0 | 0.10.0 |
+
+0.8.5 gets the SDK past all three advisories without a major Quarkus upgrade, so the change to
+`pom.xml` is two lines, Quarkus 3.38.3 to 3.40.2 and `quarkus-oras` 0.6.4 to 0.8.5. The dependency
+tree confirms what comes in:
+
+```console
+$ ./mvnw dependency:tree -Dincludes=land.oras,io.quarkiverse.oras
+[INFO] \- io.quarkiverse.oras:quarkus-oras:jar:0.8.5:compile
+[INFO]    \- land.oras:oras-java-sdk:jar:0.10.0:compile
+```
+
+### What `SkillArchive` didn't cover
+
+"Who extracts what now" kept image indexes on the SDK's `pullArtifact`, and "What this leaves open"
+said keeping that path working was "about not breaking anyone, not about securing it." That was
+wrong. Nobody publishes a skill behind an index, but anybody can: a hostile publisher picks the
+shape of the artifact, and an index sends the very same chain around `SkillArchive` and into the
+SDK. A new test in `HostileLayerTest` pushes the chain from the goal as a diderot artifact, wraps it
+in an index by hand, and pulls the index:
+
+```java
+String manifestDigest = pushDiderotArtifactByHand(repository, "manifest", tarGz(Map.of(
+        "chain/SKILL.md", "---\nname: chain\n---\n",
+        "chain/a", "-> ..",
+        "chain/b", "-> a/..",
+        "chain/c", "-> b/..",
+        "chain/c/payload", "written outside the extraction directory\n")));
+String indexDigest = pushIndexByHand(repository, "1.0.0", manifestDigest);
+…
+assertEquals(List.of(), payloads, "nothing was written through the chained links");
+```
+
+With `SkillArchive` in place but the old `pom.xml`, it fails, the payload at the root of the
+cache:
+
+```console
+[ERROR]   HostileLayerTest.refusesChainedSymlinksBehindAnImageIndexToo:184 nothing was written through the chained links ==> expected: <[]> but was: <[/tmp/junit-11228108161045151255/cache-indexed-chain/payload]>
+```
+
+With the new one it passes, along with the three others:
+
+```console
+$ ./mvnw test -Dtest=HostileLayerTest
+[INFO] Tests run: 4, Failures: 0, Errors: 0, Skipped: 0
+```
+
+So the upgrade isn't a second belt on top of `SkillArchive`. On the index path it's the only fix.
+
+`SkillArchive` stays anyway, for diderot's own format. Its rule is stricter than the SDK's: it never
+writes through a link at all, even one that stays inside the skill, which a skill built from a real
+directory never needs. Its refusal names the artifact, where the SDK's names a temp path. And it
+doesn't depend on the next release of a library diderot doesn't control.
+
+### Dependabot
+
+The lesson isn't about name checks. A fix for this exact hole was published, rated critical, by
+someone already working with this project, and diderot shipped ten weeks later without it. What
+was missing was something that reads advisories. `.github/dependabot.yml` now watches Maven and the
+workflows every week:
+
+```yaml
+- package-ecosystem: maven
+  directory: /
+  schedule:
+    interval: weekly
+  commit-message:
+    prefix: "fix(deps)"
+    prefix-development: "chore(deps)"
+  groups:
+    quarkus:
+      patterns:
+        - "io.quarkus*"
+        - "io.quarkiverse*"
+```
+
+The `fix(deps)` prefix is for release-please: a runtime dependency bump counts as a fix and cuts a
+patch release, so a security update doesn't sit on `main` waiting for a feature. The Quarkus group
+keeps `quarkus-oras` and the Quarkus platform in one pull request, because, as the table above
+shows, one can't move without the other. Version updates only need the file. The alerts that would
+have flagged GHSA-f7cp-5f43-6jcx, and the security updates that open a pull request the day an
+advisory is published, are a repository setting that the file can't turn on.
