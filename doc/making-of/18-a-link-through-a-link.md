@@ -652,4 +652,13 @@ native-image 25.0.5.1 2026-11-17
 Same base, same glibc 2.28, below Debian 11's 2.31. Only `native-image` changed. The release still
 runs the binary in `debian:11` before it names and uploads it, so if this reading were wrong, the
 release would fail rather than ship a binary that doesn't start. The build itself is proven by the
-canary that caught the problem, now on GraalVM 25.
+canary that caught the problem, now on GraalVM 25, green on the pull request:
+
+```console
+ Java version: 25.0.2+10, vendor version: GraalVM CE 25.0.2+10.1
+Finished generating 'diderot-0.9.1-SNAPSHOT-runner' in 2m 39s.
+[INFO] BUILD SUCCESS
+diderot 0.9.1-SNAPSHOT
+```
+
+The last line is the binary itself, answering `--version`, which is the step the job is named for.
