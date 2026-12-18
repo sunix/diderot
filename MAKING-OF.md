@@ -125,3 +125,9 @@ chapter so each stays a readable size. Updated on request as the work progresses
     request, so a release doesn't wait on a feature. Then the SDK's own critical advisory for the
     same hole, fixed ten weeks before 0.9.0, an upgrade that turns out to be the only fix for
     skills behind an index, and Dependabot.
+20. [Release day, in red](doc/making-of/20-release-day-reds.md) — 0.10.0 ships without its
+    Windows binary: the runner image lost `unzip`, so the Maven wrapper fetched the `.tar.gz` and
+    checked it against the `.zip`'s checksum. The Windows build moves to `mvnw.cmd`. The same hour,
+    every signing test fails: Sigstore staging rotated its TUF root to P-384 keys, valid when
+    checked with an independent library, and sigstore-java 2.4.0 reads only P-256 ones. Fixed
+    upstream, not released yet, and a warning for the day the public root does the same.
