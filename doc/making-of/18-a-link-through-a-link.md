@@ -591,3 +591,65 @@ keeps `quarkus-oras` and the Quarkus platform in one pull request, because, as t
 shows, one can't move without the other. Version updates only need the file. The alerts that would
 have flagged GHSA-f7cp-5f43-6jcx, and the security updates that open a pull request the day an
 advisory is published, are a repository setting that the file can't turn on.
+
+### What the native canary caught
+
+`./mvnw verify` passed locally, 145 tests, and the `build` job agreed on the pull request. The
+`native-smoke` job didn't, 37 seconds in:
+
+```console
+[ERROR] [error]: Build step io.quarkus.deployment.pkg.steps.NativeImageBuildStep#build threw an exception: java.lang.IllegalStateException: Out of date version of GraalVM or Mandrel detected: 23.1. Quarkus currently supports 25.0.0. Please upgrade to this version.
+```
+
+The tests never see this: they run on the JVM, and Quarkus 3.40 still runs on Java 21 there. It's
+`native-image` that Quarkus 3.40 wants newer, GraalVM or Mandrel 25. This job exists for exactly
+this, as its comment in `ci.yml` says: a native build that breaks has to break on the pull
+request, not on release day, when five of them run.
+
+Three workflows install GraalVM with `java-version: '21'`: the canary in `ci.yml`, the
+end-to-end signing test in `signing-e2e.yml`, and the release build in `release-binaries.yml`.
+All three move to `'25'`. The release has one more place: the Linux binaries are built inside a
+Mandrel container so they run on an old glibc, and its tag moves the same way:
+
+```yaml
+-Dquarkus.native.builder-image=quay.io/quarkus/ubi-quarkus-mandrel-builder-image:jdk-25
+```
+
+The JVM jobs stay on Temurin 21, and so does `maven.compiler.release`: the bytecode is still
+Java 21, and only the tool that compiles it to a native binary changes.
+
+That container tag is the one change that could break a promise rather than a build. The release
+checks that the Linux binary runs on Debian 11, whose glibc is 2.31, and a newer builder image
+could have moved to a newer base. `jdk-25` exists in the same image repository as `jdk-21`, but
+that says nothing about its glibc.
+
+The first attempt at proving it was to run the release's own steps locally, the native build in
+that container and then the binary in `debian:11`. It didn't get there. On Sun's 7 GB WSL machine,
+native-image filled a 6 GB heap until its watchdog gave up, and the session froze along with it:
+
+```console
+=== Maximum heap size: 5911
+=== Image generator watchdog is aborting image generation.
+Error: Image build request for 'diderot-0.9.1-SNAPSHOT-runner' (pid: 62, path: /project) failed with exit status 30
+```
+
+That's the reason the release builds natively on GitHub's runners and not on a laptop, as a
+comment in `release-binaries.yml` already says. The question didn't need a binary anyway. A native
+binary asks for the glibc of the machine that linked it, so what matters is the glibc inside the
+builder image, and both images can just be asked:
+
+```console
+$ docker run --rm --entrypoint /bin/sh quay.io/quarkus/ubi-quarkus-mandrel-builder-image:jdk-21 -c 'ldd --version | head -1; . /etc/os-release; echo "  base: $PRETTY_NAME"; native-image --version | head -1'
+ldd (GNU libc) 2.28
+  base: Red Hat Enterprise Linux 8.10 (Ootpa)
+native-image 21.0.12.1 2026-08-18
+$ docker run … ubi-quarkus-mandrel-builder-image:jdk-25 …
+ldd (GNU libc) 2.28
+  base: Red Hat Enterprise Linux 8.10 (Ootpa)
+native-image 25.0.5.1 2026-11-17
+```
+
+Same base, same glibc 2.28, below Debian 11's 2.31. Only `native-image` changed. The release still
+runs the binary in `debian:11` before it names and uploads it, so if this reading were wrong, the
+release would fail rather than ship a binary that doesn't start. The build itself is proven by the
+canary that caught the problem, now on GraalVM 25.
