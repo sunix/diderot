@@ -80,6 +80,12 @@ jobs:
             ./mvnw -B package -DskipTests -Dnative \
               -Dquarkus.native.container-build=true \
               -Dquarkus.native.builder-image=quay.io/quarkus/ubi-quarkus-mandrel-builder-image:jdk-25
+          elif [ "$RUNNER_OS" = Windows ]; then
+            # mvnw, the shell wrapper, falls back to Maven's .tar.gz when Git Bash has no unzip,
+            # then checks it against distributionSha256Sum, which is the .zip's checksum, and
+            # refuses it as "compromised". mvnw.cmd downloads the .zip and checks it with
+            # PowerShell, so it doesn't depend on what the runner image ships in Git Bash.
+            cmd //c mvnw.cmd -B package -DskipTests -Dnative
           else
             ./mvnw -B package -DskipTests -Dnative
           fi
