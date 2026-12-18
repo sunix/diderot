@@ -155,6 +155,40 @@ class HostileLayerTest {
     }
 
     /**
+     * Behind an image index, a skill still goes through the SDK's {@code pullArtifact}, not
+     * {@link SkillArchive}. So on that path only the SDK's own extraction stands between the chain
+     * and the disk: oras-java fixed it in 0.8.5 (GHSA-f7cp-5f43-6jcx), and diderot shipped 0.8.3.
+     */
+    @Test
+    void refusesChainedSymlinksBehindAnImageIndexToo() throws Exception {
+        String repository = registryHostPort + "/skills/indexed-chain";
+        String manifestDigest = pushDiderotArtifactByHand(repository, "manifest", tarGz(Map.of(
+                "chain/SKILL.md", "---\nname: chain\n---\n",
+                "chain/a", "-> ..",
+                "chain/b", "-> a/..",
+                "chain/c", "-> b/..",
+                "chain/c/payload", "written outside the extraction directory\n")));
+        String indexDigest = pushIndexByHand(repository, "1.0.0", manifestDigest);
+        Path cache = tmp.resolve("cache-indexed-chain");
+        OrasClient oras = new OrasClient(cache);
+
+        Exception refused = null;
+        try {
+            oras.cachedPull(repository, indexDigest);
+        } catch (Exception e) {
+            refused = e;
+        }
+
+        try (var found = Files.walk(cache)) {
+            List<Path> payloads = found.filter(p -> p.getFileName().toString().equals("payload")).toList();
+            assertEquals(List.of(), payloads, "nothing was written through the chained links");
+        }
+        assertTrue(refused != null, "the index is refused");
+        assertTrue(Files.notExists(cache.resolve(indexDigest.replace(':', '-')).resolve("content")),
+                "and nothing is cached");
+    }
+
+    /**
      * A tar+gzip of the given entries in path order, names written as is. A value
      * {@code "-> target"} makes the entry a symlink to {@code target}.
      */
