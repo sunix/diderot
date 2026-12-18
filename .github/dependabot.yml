@@ -1,0 +1,24 @@
+# Version updates for the build and the workflows. Security updates, which open a pull request
+# as soon as GitHub publishes an advisory against a dependency, are a repository setting
+# (Settings > Code security > Dependabot security updates) and use this file's configuration.
+version: 2
+updates:
+  - package-ecosystem: maven
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "fix(deps)"
+      prefix-development: "chore(deps)"
+    groups:
+      quarkus:
+        patterns:
+          - "io.quarkus*"
+          - "io.quarkiverse*"
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "ci"
