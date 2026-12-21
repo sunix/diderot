@@ -6,6 +6,44 @@ failures with nothing to do with each other or with diderot's code: a Windows ru
 lost `unzip`, and a Sigstore trust root signed with keys diderot's Sigstore library can't read
 yet. One is fixed here; the other is fixed upstream and waits for a release.*
 
+## In short
+
+Two problems the same day, unrelated to each other and to the code of 0.10.0.
+
+**The Windows binary: fixed.** GitHub's Windows runner image no longer had `unzip` in Git Bash.
+Without it, the Maven wrapper `mvnw` downloads Maven as a `.tar.gz` instead of a `.zip`, then checks
+it against the `.zip`'s checksum, which can't match. The Windows build now uses `mvnw.cmd`, the
+wrapper made for Windows ([#104](https://github.com/sunix/diderot/pull/104)), and the binary is
+attached to v0.10.0.
+
+**The red CI: still there, and not ours.** diderot signs and verifies skills with Sigstore,
+through the sigstore-java library. To know which Sigstore servers and certificates to trust, that
+library starts from a "trust root", a file signed by Sigstore's keys, published through TUF. On
+2026-12-18 Sigstore renewed the root of its *staging* instance, the one diderot's tests use, and
+signed it with ECDSA **P-384** keys. sigstore-java 2.4.0, the version diderot uses and the latest
+released, only reads ECDSA **P-256** keys. So it finds no valid signature on the new root, and
+refuses it:
+
+```console
+The role has not been signed by enough keys. [Theshold: 2, Actual: 0]
+```
+
+Two valid signatures were needed; the library recognised none. That's why 20 signing tests fail
+with errors, not assertion failures: they can't even build a Sigstore signer. It happens on `main`
+and therefore on every pull request.
+
+**What is safe.** Sigstore's *public* instance, the one real installs verify against, still has a
+P-256 root. Released diderot binaries keep verifying signatures normally.
+
+**What to do.** Don't switch the tests off: they check real security behaviour. sigstore-java has
+already merged P-384 support (#1357, #1365, #1366) but hasn't released it. When it does, upgrade,
+and run the whole suite again. That release is also what protects released binaries for the day
+the public root moves to P-384 too.
+
+**And what to change.** The tests shouldn't depend on an external staging service that can change
+under them. [#106](https://github.com/sunix/diderot/issues/106) proposes running a private Sigstore
+inside the tests, with real staging kept as a scheduled, non-blocking check.
+
 ## The goal
 
 Sun merged [#94](https://github.com/sunix/diderot/pull/94) and the release pull request, and came
@@ -329,6 +367,17 @@ untested; that's Sun's call, and it hasn't been made.
 
 **The public root.** Upgrading as soon as sigstore-java releases is the defence for released
 binaries. Nothing in diderot's code has to change for it.
+
+**Tests that don't depend on staging.** Both external services the signing tests talk to, Sigstore
+staging and the conformance-token service, can break every pull request without anything changing
+in diderot. sigstore-java itself has a `-PskipStaging` switch in its CI for that reason, and a
+comment wishing for "something that can bring up a sigstore test env". Every piece of that exists
+as a published image: Fulcio, a TesseraCT CT log, Rekor v2 on tiles, the timestamp authority. And
+sigstore-java 2.4.0 can be pointed at them with two local files instead of TUF,
+`TrustedRootProvider.from(Path)` and `SigningConfigProvider.from(Path)`. The plan is in
+[#106](https://github.com/sunix/diderot/issues/106): a private Sigstore started by the tests, the
+way `registry:2` already is, with the real staging run kept as a nightly canary, since it's also how
+the P-384 rotation was noticed before the public instance moves.
 
 **Rebuilding a release rebuilds all of it.** The release workflow has no way to build one
 platform, so attaching the Windows binary also re-uploaded the other four and the jar, rebuilt from
