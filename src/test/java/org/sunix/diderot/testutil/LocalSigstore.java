@@ -3,8 +3,6 @@ package org.sunix.diderot.testutil;
 import java.io.IOException;
 import java.io.StringWriter;
 import java.math.BigInteger;
-import java.net.InetSocketAddress;
-import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -12,7 +10,6 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.KeyStore;
@@ -26,6 +23,7 @@ import java.security.cert.X509Certificate;
 import java.security.interfaces.ECPrivateKey;
 import java.security.interfaces.ECPublicKey;
 import java.security.spec.ECGenParameterSpec;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -35,10 +33,8 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.stream.Stream;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.sigstore.oidc.client.OidcClients;
@@ -64,6 +60,13 @@ import org.bouncycastle.openssl.jcajce.JcaPKCS8Generator;
 import org.bouncycastle.openssl.jcajce.JceOpenSSLPKCS8EncryptorBuilder;
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
 import org.sunix.diderot.oci.Signing;
+import org.testcontainers.DockerClientFactory;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.containers.Network;
+import org.testcontainers.containers.wait.strategy.Wait;
+import org.testcontainers.images.builder.Transferable;
+import org.testcontainers.lifecycle.Startables;
+import org.testcontainers.utility.DockerImageName;
 
 /**
  * A private sigstore, started in containers for the duration of the tests (#106), so that signing
@@ -84,8 +87,8 @@ import org.sunix.diderot.oci.Signing;
  * sigstore-java is pointed at them with two files instead of TUF: {@code trusted_root.json} and
  * {@code signing_config.json}, see {@link Signing#privateInstance}.
  *
- * <p>Started once per test JVM and stopped by a shutdown hook: the signing tests of three classes
- * share it.
+ * <p>Started once per test JVM with Testcontainers, shared by the signing tests of three classes,
+ * and removed by Testcontainers when the JVM exits.
  */
 public final class LocalSigstore {
 
@@ -103,26 +106,27 @@ public final class LocalSigstore {
     private static LocalSigstore instance;
 
     private final Path dir;
-    private final String network = "diderot-sigstore-" + UUID.randomUUID().toString().substring(0, 8);
-    private final Map<String, String> containers = new LinkedHashMap<>();
     private final ObjectMapper json = new ObjectMapper();
-    private final HttpClient http = HttpClient.newHttpClient();
+    private final List<GenericContainer<?>> containers = new ArrayList<>();
     private KeyPair oidcKey;
 
     private LocalSigstore() throws IOException {
         dir = Files.createTempDirectory("diderot-sigstore");
+        dir.toFile().deleteOnExit();
     }
 
-    /** The shared instance, started on first use. Throws when docker can't run it. */
+    /**
+     * The shared instance, started on first use. Testcontainers removes the containers when the JVM
+     * exits, however it exits: its Ryuk container watches the JVM's connection, not a shutdown hook.
+     */
     public static synchronized LocalSigstore get() throws Exception {
         if (instance == null) {
             LocalSigstore started = new LocalSigstore();
-            Runtime.getRuntime().addShutdownHook(new Thread(started::stop));
             try {
                 started.start();
             } catch (Exception e) {
-                throw new IllegalStateException("the local sigstore did not start: " + e.getMessage()
-                        + started.logs(), e);
+                started.containers.forEach(GenericContainer::stop);
+                throw new IllegalStateException("the local sigstore did not start: " + e.getMessage(), e);
             }
             instance = started;
         }
@@ -150,77 +154,94 @@ public final class LocalSigstore {
     }
 
     private void start() throws Exception {
-        Path oidc = directory("oidc"), wellKnown = directory("oidc/.well-known");
-        Path ca = directory("ca"), ct = directory("ct"), rekor = directory("rekor"), tls = directory("tls");
-        Path fulcioConfig = directory("fulcio");
+        // Where the tests reach the containers: localhost, unless DOCKER_HOST says otherwise. Fulcio's
+        // TLS certificate and Rekor's checkpoint name both have to say the same.
+        String host = DockerClientFactory.instance().dockerHostIpAddress();
 
         // The OIDC issuer: a key, its JWKS, and a discovery document pointing at it.
         oidcKey = ecKeyPair();
         ECPublicKey oidcPublic = (ECPublicKey) oidcKey.getPublic();
-        write(oidc.resolve("jwks"), json.writeValueAsString(Map.of("keys", List.of(Map.of(
+        String jwks = json.writeValueAsString(Map.of("keys", List.of(Map.of(
                 "kty", "EC", "crv", "P-256", "kid", "test", "alg", "ES256", "use", "sig",
                 "x", base64Url(unsigned32(oidcPublic.getW().getAffineX())),
-                "y", base64Url(unsigned32(oidcPublic.getW().getAffineY())))))));
-        write(wellKnown.resolve("openid-configuration"), json.writeValueAsString(Map.of(
+                "y", base64Url(unsigned32(oidcPublic.getW().getAffineY()))))));
+        String discovery = json.writeValueAsString(Map.of(
                 "issuer", ISSUER, "jwks_uri", ISSUER + "/jwks",
                 "response_types_supported", List.of("id_token"),
                 "subject_types_supported", List.of("public"),
-                "id_token_signing_alg_values_supported", List.of("ES256"))));
-        write(fulcioConfig.resolve("config.yaml"), json.writeValueAsString(Map.of("OIDCIssuers", Map.of(
-                ISSUER, Map.of("IssuerURL", ISSUER, "ClientID", "sigstore", "Type", "email")))));
+                "id_token_signing_alg_values_supported", List.of("ES256")));
+        String fulcioConfig = json.writeValueAsString(Map.of("OIDCIssuers", Map.of(
+                ISSUER, Map.of("IssuerURL", ISSUER, "ClientID", "sigstore", "Type", "email"))));
 
         // Fulcio's CA, made in advance rather than by --ca=ephemeralca: the CT log has to be told
         // which root it accepts before Fulcio starts. Fulcio wants the key as encrypted PKCS#8.
         KeyPair caKey = ecKeyPair();
         X509Certificate caCert = caCertificate(caKey);
-        write(ca.resolve("root.pem"), pem(caCert));
-        write(ca.resolve("root.key"), encryptedPkcs8(caKey.getPrivate(), "fulcio"));
-
         KeyPair ctKey = ecKeyPair();
-        write(ct.resolve("privkey.pem"), sec1(ctKey));
-
         KeyPair rekorKey = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
-        write(rekor.resolve("key.pem"), pem(rekorKey.getPrivate()));
 
         // sigstore-java always talks TLS to Fulcio's gRPC port (KeylessSigner offers no way to
-        // allow plaintext), so Fulcio gets a certificate for localhost and the JVM trusts it.
+        // allow plaintext), so Fulcio gets a certificate for the docker host and the JVM trusts it.
         KeyPair tlsKey = ecKeyPair();
-        X509Certificate tlsCert = localhostCertificate(tlsKey);
-        write(tls.resolve("cert.pem"), pem(tlsCert));
-        write(tls.resolve("key.pem"), pem("PRIVATE KEY", tlsKey.getPrivate().getEncoded()));
+        X509Certificate tlsCert = serverCertificate(tlsKey, host);
         trust(tlsCert);
 
-        docker("network", "create", network);
-        run("oidc", List.of("-v", oidc + ":/usr/share/nginx/html:ro"), NGINX);
-        run("ct", List.of("-v", ct + ":/etc/ctfe:ro", "-v", ca + ":/etc/fulcio:ro", "--tmpfs", "/ctfe"),
-                CT_LOG, "--private_key=/etc/ctfe/privkey.pem", "--origin=ct-local", "--storage_dir=/ctfe",
-                "--roots_pem_file=/etc/fulcio/root.pem", "--http_endpoint=0.0.0.0:6962");
-        String fulcio = run("fulcio", List.of("-p", "127.0.0.1:0:5554", "-p", "127.0.0.1:0:5555",
-                        "-v", fulcioConfig + ":/etc/fulcio-config:ro", "-v", ca + ":/etc/fulcio:ro", "-v", tls + ":/tls:ro"),
-                FULCIO, "serve", "--ca=fileca", "--fileca-cert=/etc/fulcio/root.pem",
-                "--fileca-key=/etc/fulcio/root.key", "--fileca-key-passwd=fulcio", "--ct-log-url=http://ct:6962",
-                "--port=5555", "--grpc-port=5554", "--grpc-tls-certificate=/tls/cert.pem", "--grpc-tls-key=/tls/key.pem");
+        Network network = Network.newNetwork();
+        GenericContainer<?> oidc = container(NGINX, network, "oidc")
+                .withCopyToContainer(file(jwks), "/usr/share/nginx/html/jwks")
+                .withCopyToContainer(file(discovery), "/usr/share/nginx/html/.well-known/openid-configuration")
+                .withExposedPorts(80)
+                .waitingFor(Wait.forHttp("/.well-known/openid-configuration"));
+        GenericContainer<?> ct = container(CT_LOG, network, "ct")
+                .withCopyToContainer(file(sec1(ctKey)), "/etc/ctfe/privkey.pem")
+                .withCopyToContainer(file(pem(caCert)), "/etc/fulcio/root.pem")
+                .withTmpFs(Map.of("/ctfe", "rw"))
+                .withCommand("--private_key=/etc/ctfe/privkey.pem", "--origin=ct-local", "--storage_dir=/ctfe",
+                        "--roots_pem_file=/etc/fulcio/root.pem", "--http_endpoint=0.0.0.0:6962")
+                .withExposedPorts(6962)
+                .waitingFor(Wait.forHttp("/ct/v1/get-roots"));
         // The checkpoint's signer name has to be the host the trusted root gives for the log:
         // sigstore-java picks the checkpoint signature by tlog.getBaseUrl().getHost().
-        String rekorId = run("rekor", List.of("-p", "127.0.0.1:0:3000", "-v", rekor + ":/pki:ro", "--tmpfs", "/tmp/posixlog"),
-                REKOR, "rekor-server", "serve", "--http-address=0.0.0.0", "--grpc-address=0.0.0.0",
-                "--hostname=localhost", "--storage-dir=/tmp/posixlog", "--signer-filepath=/pki/key.pem",
-                "--checkpoint-interval=1s");
-        String tsa = run("tsa", List.of("-p", "127.0.0.1:0:3000"),
-                TSA, "timestamp-server", "serve", "--host=0.0.0.0", "--port=3000",
-                "--timestamp-signer=memory", "--disable-ntp-monitoring");
+        GenericContainer<?> rekor = container(REKOR, network, "rekor")
+                .withCopyToContainer(file(pem(rekorKey.getPrivate())), "/pki/key.pem")
+                .withTmpFs(Map.of("/tmp/posixlog", "rw"))
+                .withCommand("rekor-server", "serve", "--http-address=0.0.0.0", "--grpc-address=0.0.0.0",
+                        "--hostname=" + host, "--storage-dir=/tmp/posixlog", "--signer-filepath=/pki/key.pem",
+                        "--checkpoint-interval=1s")
+                .withExposedPorts(3000)
+                .waitingFor(Wait.forHttp("/healthz"));
+        GenericContainer<?> tsa = container(TSA, network, "tsa")
+                .withCommand("timestamp-server", "serve", "--host=0.0.0.0", "--port=3000",
+                        "--timestamp-signer=memory", "--disable-ntp-monitoring")
+                .withExposedPorts(3000)
+                .waitingFor(Wait.forHttp("/api/v1/timestamp/certchain"));
+        // Fulcio reads the issuer's discovery document when it starts, so it starts last.
+        GenericContainer<?> fulcio = container(FULCIO, network, "fulcio")
+                .withCopyToContainer(file(fulcioConfig), "/etc/fulcio-config/config.yaml")
+                .withCopyToContainer(file(pem(caCert)), "/etc/fulcio/root.pem")
+                .withCopyToContainer(file(encryptedPkcs8(caKey.getPrivate(), "fulcio")), "/etc/fulcio/root.key")
+                .withCopyToContainer(file(pem(tlsCert)), "/tls/cert.pem")
+                .withCopyToContainer(file(pem("PRIVATE KEY", tlsKey.getPrivate().getEncoded())), "/tls/key.pem")
+                .withCommand("serve", "--ca=fileca", "--fileca-cert=/etc/fulcio/root.pem",
+                        "--fileca-key=/etc/fulcio/root.key", "--fileca-key-passwd=fulcio", "--ct-log-url=http://ct:6962",
+                        "--port=5555", "--grpc-port=5554", "--grpc-tls-certificate=/tls/cert.pem",
+                        "--grpc-tls-key=/tls/key.pem")
+                .withExposedPorts(5554, 5555)
+                .waitingFor(Wait.forHttp("/api/v2/trustBundle").forPort(5555));
 
-        String fulcioGrpc = "localhost:" + port(fulcio, 5554);
-        String fulcioHttp = "http://localhost:" + port(fulcio, 5555);
-        String rekorUrl = "http://localhost:" + port(rekorId, 3000);
-        String tsaUrl = "http://localhost:" + port(tsa, 3000);
-        waitFor(fulcioHttp + "/api/v2/trustBundle");
-        waitFor(rekorUrl + "/healthz");
-        String tsaChain = waitFor(tsaUrl + "/api/v1/timestamp/certchain");
-        waitForPort(fulcioGrpc);
+        Startables.deepStart(oidc, ct, rekor, tsa).join();
+        fulcio.start();
+
+        String fulcioGrpc = host + ":" + fulcio.getMappedPort(5554);
+        String fulcioHttp = "http://" + host + ":" + fulcio.getMappedPort(5555);
+        String rekorUrl = "http://" + host + ":" + rekor.getMappedPort(3000);
+        String tsaUrl = "http://" + host + ":" + tsa.getMappedPort(3000);
+        String tsaChain = HttpClient.newHttpClient().send(
+                HttpRequest.newBuilder(URI.create(tsaUrl + "/api/v1/timestamp/certchain")).build(),
+                HttpResponse.BodyHandlers.ofString()).body();
 
         writeTrustedRoot(caCert, ctKey.getPublic(), rekorKey.getPublic(), certificates(tsaChain),
-                fulcioHttp, rekorUrl, tsaUrl);
+                host, fulcioHttp, rekorUrl, tsaUrl);
         writeSigningConfig("https://" + fulcioGrpc, rekorUrl, tsaUrl + "/api/v1/timestamp");
 
         // A new log's first entry has index 0 and an inclusion proof with no hashes. Protobuf's
@@ -233,13 +254,27 @@ public final class LocalSigstore {
         }
     }
 
+    private GenericContainer<?> container(String image, Network network, String alias) {
+        GenericContainer<?> container = new GenericContainer<>(DockerImageName.parse(image))
+                .withNetwork(network)
+                .withNetworkAliases(alias)
+                .withStartupTimeout(Duration.ofMinutes(2));
+        containers.add(container);
+        return container;
+    }
+
+    /** A file for a container, readable by whatever user the server inside runs as. */
+    private static Transferable file(String content) {
+        return Transferable.of(content.getBytes(StandardCharsets.UTF_8), 0644);
+    }
+
     private void writeTrustedRoot(X509Certificate ca, PublicKey ct, PublicKey rekor, List<X509Certificate> tsaChain,
-            String fulcioUrl, String rekorUrl, String tsaUrl) throws Exception {
+            String host, String fulcioUrl, String rekorUrl, String tsaUrl) throws Exception {
         Map<String, Object> validFor = Map.of("start", "2026-01-01T00:00:00Z");
         byte[] rekorRaw = Arrays.copyOfRange(rekor.getEncoded(), rekor.getEncoded().length - 32, rekor.getEncoded().length);
         // A signed-note key ID: sha256(name, newline, 0x01 for Ed25519, the raw key). The verifier
         // compares its first four bytes with the checkpoint signature's key hint.
-        byte[] rekorLogId = sha256(concat("localhost\n".getBytes(StandardCharsets.UTF_8), new byte[] {1}, rekorRaw));
+        byte[] rekorLogId = sha256(concat((host + "\n").getBytes(StandardCharsets.UTF_8), new byte[] {1}, rekorRaw));
         Map<String, Object> root = new LinkedHashMap<>();
         root.put("mediaType", "application/vnd.dev.sigstore.trustedroot+json;version=0.1");
         root.put("tlogs", List.of(Map.of("baseUrl", rekorUrl, "hashAlgorithm", "SHA2_256",
@@ -293,104 +328,6 @@ public final class LocalSigstore {
         return header + "." + body + "." + base64Url(es256.sign());
     }
 
-    /** What each container printed: why a server that exited did, which a bare error can't say. */
-    private String logs() {
-        StringBuilder out = new StringBuilder();
-        for (Map.Entry<String, String> container : containers.entrySet()) {
-            out.append("\n--- ").append(container.getKey()).append(" ---\n");
-            try {
-                Process p = new ProcessBuilder("docker", "logs", "--tail", "30", container.getValue())
-                        .redirectErrorStream(true).start();
-                out.append(new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8));
-            } catch (IOException e) {
-                out.append(e.getMessage());
-            }
-        }
-        return out.toString();
-    }
-
-    private void stop() {
-        for (String container : containers.values()) {
-            quietly("docker", "rm", "-f", container);
-        }
-        quietly("docker", "network", "rm", network);
-        try (Stream<Path> files = Files.walk(dir)) {
-            files.sorted((a, b) -> b.getNameCount() - a.getNameCount()).forEach(p -> p.toFile().delete());
-        } catch (IOException ignored) {
-            // a temp directory left behind is not worth failing a JVM exit over
-        }
-    }
-
-    // --- containers ---
-
-    private String run(String alias, List<String> options, String image, String... command) throws Exception {
-        List<String> args = new ArrayList<>(List.of("docker", "run", "-d", "--network", network, "--network-alias", alias));
-        args.addAll(options);
-        args.add(image);
-        args.addAll(List.of(command));
-        String id = Git.run(Path.of("."), args.toArray(String[]::new)).trim();
-        containers.put(alias, id);
-        return id;
-    }
-
-    private void docker(String... args) throws Exception {
-        String[] command = new String[args.length + 1];
-        command[0] = "docker";
-        System.arraycopy(args, 0, command, 1, args.length);
-        Git.run(Path.of("."), command);
-    }
-
-    private static int port(String container, int containerPort) throws Exception {
-        String mapping = Git.run(Path.of("."), "docker", "port", container, containerPort + "/tcp")
-                .trim().lines().findFirst().orElseThrow();
-        return Integer.parseInt(mapping.substring(mapping.lastIndexOf(':') + 1));
-    }
-
-    private String waitFor(String url) throws Exception {
-        HttpRequest request = HttpRequest.newBuilder(URI.create(url)).build();
-        long deadline = System.currentTimeMillis() + 60_000;
-        while (true) {
-            try {
-                HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
-                if (response.statusCode() == 200) {
-                    return response.body();
-                }
-            } catch (IOException notYet) {
-                // the server isn't listening yet
-            }
-            if (System.currentTimeMillis() > deadline) {
-                throw new IllegalStateException(url + " did not become ready");
-            }
-            Thread.sleep(300);
-        }
-    }
-
-    private static void waitForPort(String hostPort) throws Exception {
-        String host = hostPort.substring(0, hostPort.lastIndexOf(':'));
-        int port = Integer.parseInt(hostPort.substring(hostPort.lastIndexOf(':') + 1));
-        long deadline = System.currentTimeMillis() + 60_000;
-        while (true) {
-            try (Socket socket = new Socket()) {
-                socket.connect(new InetSocketAddress(host, port), 1000);
-                return;
-            } catch (IOException notYet) {
-                if (System.currentTimeMillis() > deadline) {
-                    throw new IllegalStateException(hostPort + " did not start listening");
-                }
-                Thread.sleep(300);
-            }
-        }
-    }
-
-    private static void quietly(String... command) {
-        try {
-            new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                    .start().waitFor();
-        } catch (Exception ignored) {
-            // best effort on the way out
-        }
-    }
-
     // --- keys and certificates ---
 
     private static KeyPair ecKeyPair() throws Exception {
@@ -410,11 +347,17 @@ public final class LocalSigstore {
         return sign(builder, key.getPrivate());
     }
 
-    private static X509Certificate localhostCertificate(KeyPair key) throws Exception {
-        X509v3CertificateBuilder builder = certificateBuilder(new X500Name("CN=localhost"), key)
-                .addExtension(Extension.subjectAlternativeName, false, new GeneralNames(new GeneralName[] {
-                        new GeneralName(GeneralName.dNSName, "localhost"),
-                        new GeneralName(GeneralName.iPAddress, "127.0.0.1")}));
+    /** A TLS certificate for the docker host, plus localhost and 127.0.0.1 whatever that is. */
+    private static X509Certificate serverCertificate(KeyPair key, String host) throws Exception {
+        List<GeneralName> names = new ArrayList<>(List.of(
+                new GeneralName(GeneralName.dNSName, "localhost"),
+                new GeneralName(GeneralName.iPAddress, "127.0.0.1")));
+        if (!host.equals("localhost") && !host.equals("127.0.0.1")) {
+            names.add(new GeneralName(host.matches("[0-9.]+|.*:.*") ? GeneralName.iPAddress : GeneralName.dNSName, host));
+        }
+        X509v3CertificateBuilder builder = certificateBuilder(new X500Name("CN=" + host), key)
+                .addExtension(Extension.subjectAlternativeName, false,
+                        new GeneralNames(names.toArray(GeneralName[]::new)));
         return sign(builder, key.getPrivate());
     }
 
@@ -438,6 +381,7 @@ public final class LocalSigstore {
         KeyStore store = KeyStore.getInstance(cacerts.toFile(), "changeit".toCharArray());
         store.setCertificateEntry("diderot-local-fulcio", certificate);
         Path file = dir.resolve("truststore.p12");
+        file.toFile().deleteOnExit();
         KeyStore p12 = KeyStore.getInstance("PKCS12");
         p12.load(null, null);
         for (String alias : java.util.Collections.list(store.aliases())) {
@@ -504,17 +448,9 @@ public final class LocalSigstore {
 
     // --- small helpers ---
 
-    private Path directory(String name) throws IOException {
-        Path path = Files.createDirectories(dir.resolve(name));
-        // The servers in the containers don't run as this user: they need to read what's mounted.
-        Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rwxr-xr-x"));
-        Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwxr-xr-x"));
-        return path;
-    }
-
     private static void write(Path file, String content) throws IOException {
         Files.writeString(file, content);
-        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-r--r--"));
+        file.toFile().deleteOnExit();
     }
 
     private static byte[] unsigned32(BigInteger value) {

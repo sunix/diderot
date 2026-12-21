@@ -9,6 +9,7 @@ import dev.sigstore.TrustedRootProvider;
 import dev.sigstore.oidc.client.OidcClients;
 import dev.sigstore.oidc.client.TokenStringOidcClient;
 import org.sunix.diderot.oci.Signing;
+import org.testcontainers.DockerClientFactory;
 
 /**
  * The sigstore the signing tests sign against, and who they sign as.
@@ -34,11 +35,7 @@ public record TestSigstore(Signing signing, String identity, String issuer, Path
                     Signing.staging(OidcClients.of(TokenStringOidcClient.from(SigstoreConformanceToken.provider()))),
                     "untrusted-sa@sigstore-conformance.iam.gserviceaccount.com", "https://accounts.google.com", null);
         }
-        try {
-            Git.run(Path.of("."), "docker", "version");
-        } catch (Exception e) {
-            assumeTrue(false, "docker not available: " + e.getMessage());
-        }
+        assumeTrue(DockerClientFactory.instance().isDockerAvailable(), "docker not available");
         LocalSigstore local = LocalSigstore.get();
         return new TestSigstore(local.signing(), LocalSigstore.IDENTITY, LocalSigstore.ISSUER, local.trustedRoot());
     }

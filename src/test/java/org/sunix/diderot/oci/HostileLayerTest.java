@@ -3,7 +3,6 @@ package org.sunix.diderot.oci;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -28,7 +27,8 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.io.TempDir;
-import org.sunix.diderot.testutil.Git;
+import org.sunix.diderot.testutil.TestRegistry;
+import org.testcontainers.containers.GenericContainer;
 
 /**
  * What a registry can hand {@link OrasClient#cachedPull}: anyone who can push to it chooses the
@@ -39,7 +39,7 @@ import org.sunix.diderot.testutil.Git;
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class HostileLayerTest {
 
-    String containerId;
+    GenericContainer<?> registry;
     String registryHostPort;
 
     @TempDir
@@ -47,35 +47,14 @@ class HostileLayerTest {
 
     @BeforeAll
     void startRegistry() throws Exception {
-        try {
-            Git.run(Path.of("."), "docker", "version");
-        } catch (Exception e) {
-            assumeTrue(false, "docker not available: " + e.getMessage());
-        }
-        containerId = Git.run(Path.of("."), "docker", "run", "-d", "--rm",
-                "-p", "127.0.0.1:0:5000", "registry:2").trim();
-        registryHostPort = Git.run(Path.of("."), "docker", "port", containerId, "5000/tcp").trim()
-                .lines().findFirst().orElseThrow();
-        HttpClient http = HttpClient.newHttpClient();
-        HttpRequest ping = HttpRequest.newBuilder(URI.create("http://" + registryHostPort + "/v2/")).build();
-        long deadline = System.currentTimeMillis() + 30_000;
-        while (true) {
-            try {
-                http.send(ping, HttpResponse.BodyHandlers.discarding());
-                return;
-            } catch (Exception e) {
-                if (System.currentTimeMillis() > deadline) {
-                    throw new IllegalStateException("registry:2 did not become ready", e);
-                }
-                Thread.sleep(300);
-            }
-        }
+        registry = TestRegistry.start();
+        registryHostPort = TestRegistry.hostPort(registry);
     }
 
     @AfterAll
     void stopRegistry() throws Exception {
-        if (containerId != null) {
-            Git.run(Path.of("."), "docker", "rm", "-f", containerId);
+        if (registry != null) {
+            registry.stop();
         }
     }
 
