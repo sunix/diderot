@@ -2,7 +2,6 @@ package org.sunix.diderot.oci;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.IOException;
 import java.io.StringReader;
@@ -16,35 +15,32 @@ import org.junit.jupiter.api.Test;
 import dev.sigstore.KeylessVerifier;
 import dev.sigstore.VerificationOptions;
 import dev.sigstore.bundle.Bundle;
-import dev.sigstore.oidc.client.OidcClients;
-import dev.sigstore.oidc.client.TokenStringOidcClient;
-import org.sunix.diderot.testutil.SigstoreConformanceToken;
+import org.sunix.diderot.testutil.TestSigstore;
 
 /**
- * Real keyless sign + verify against the sigstore staging instance, isolated from any registry —
- * exercises the actual cryptography and the actual Rekor transparency log, not a stub.
+ * Real keyless sign + verify against a real sigstore (a private one in containers by default, see
+ * {@link TestSigstore}), isolated from any registry — exercises the actual cryptography and the
+ * actual Rekor transparency log, not a stub.
  */
 class SigningTest {
 
-    /** Who sigstore's published testing token authenticates as, and who vouched for it. */
-    static final String IDENTITY = "untrusted-sa@sigstore-conformance.iam.gserviceaccount.com";
-    static final String ISSUER = "https://accounts.google.com";
+    /** Who the test sigstore's tokens authenticate as, and who vouched for them. */
+    static String IDENTITY;
+    static String ISSUER;
 
     /** The publisher a project would pin — an identity nothing in this test can sign as. */
     static final String PUBLISHER =
             "https://github.com/sunix/ai-skills/.github/workflows/push-skill-to-oci.yml@refs/heads/main";
 
+    static TestSigstore sigstore;
     static Signing signing;
 
     @BeforeAll
-    static void setUp() {
-        try {
-            SigstoreConformanceToken.fetch();
-        } catch (Exception e) {
-            assumeTrue(false, "sigstore conformance-testing token unreachable: " + e.getMessage());
-        }
-        signing = Signing.staging(
-                OidcClients.of(TokenStringOidcClient.from(SigstoreConformanceToken.provider())));
+    static void setUp() throws Exception {
+        sigstore = TestSigstore.get();
+        signing = sigstore.signing();
+        IDENTITY = sigstore.identity();
+        ISSUER = sigstore.issuer();
     }
 
     @Test
@@ -87,7 +83,7 @@ class SigningTest {
         String digest = sha256Of("what the old two-argument call verified");
         String bundle = signing.signDigest(digest);
 
-        KeylessVerifier verifier = KeylessVerifier.builder().sigstoreStagingDefaults().build();
+        KeylessVerifier verifier = sigstore.verifier().build();
         verifier.verify(rawDigestBytes(digest), Bundle.from(new StringReader(bundle)),
                 VerificationOptions.builder().build()); // no exception: nobody asked who signed
 
