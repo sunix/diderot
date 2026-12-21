@@ -3,16 +3,21 @@ package org.sunix.diderot.oci;
 import java.io.IOException;
 import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.security.cert.Certificate;
 import java.security.cert.X509Certificate;
+import java.time.Duration;
 import java.util.Collection;
 import java.util.HexFormat;
 import java.util.List;
 
+import dev.sigstore.AlgorithmRegistry;
 import dev.sigstore.KeylessSigner;
 import dev.sigstore.KeylessSignerException;
 import dev.sigstore.KeylessVerificationException;
 import dev.sigstore.KeylessVerifier;
+import dev.sigstore.SigningConfigProvider;
+import dev.sigstore.TrustedRootProvider;
 import dev.sigstore.VerificationOptions;
 import org.sunix.diderot.core.Signer;
 
@@ -33,15 +38,20 @@ public class Signing {
 
     private final boolean staging;
     private final OidcClients oidcOverride;
+    /** Both set for a private deployment, both null for production and staging, which use TUF. */
+    private final Path trustedRoot;
+    private final Path signingConfig;
 
-    private Signing(boolean staging, OidcClients oidcOverride) {
+    private Signing(boolean staging, OidcClients oidcOverride, Path trustedRoot, Path signingConfig) {
         this.staging = staging;
         this.oidcOverride = oidcOverride;
+        this.trustedRoot = trustedRoot;
+        this.signingConfig = signingConfig;
     }
 
     /** The real sigstore public-good instance (Fulcio + Rekor production), what `diderot push` uses. */
     public static Signing production() {
-        return new Signing(false, null);
+        return new Signing(false, null, null, null);
     }
 
     /**
@@ -50,13 +60,33 @@ public class Signing {
      * "untrusted testing token" for conformance suites) instead of the interactive browser flow.
      */
     public static Signing staging(OidcClients oidcOverride) {
-        return new Signing(true, oidcOverride);
+        return new Signing(true, oidcOverride, null, null);
+    }
+
+    /**
+     * A private sigstore deployment — test-only today: the tests start their own Fulcio, CT log,
+     * Rekor v2 and timestamp authority (#106), so that no change to sigstore's staging instance can
+     * break them. It is described by two local files instead of TUF: the trusted root (which keys
+     * and certificates to believe) and the signing config (which servers to call).
+     *
+     * <p>Rekor v2 has to be switched on: v1 would need Trillian and a database. The algorithm and
+     * the minimum certificate lifetime are set explicitly because the TUF defaults that set them
+     * aren't called.
+     */
+    public static Signing privateInstance(Path trustedRoot, Path signingConfig, OidcClients oidcOverride) {
+        return new Signing(false, oidcOverride, trustedRoot, signingConfig);
     }
 
     /** Signs an OCI manifest digest ({@code sha256:<hex>}) and returns the sigstore bundle as JSON. */
     public String signDigest(String digest) throws IOException {
         KeylessSigner.Builder builder = KeylessSigner.builder();
-        if (staging) {
+        if (trustedRoot != null) {
+            builder.trustedRootProvider(TrustedRootProvider.from(trustedRoot))
+                    .signingConfigProvider(SigningConfigProvider.from(signingConfig))
+                    .signingAlgorithm(AlgorithmRegistry.SigningAlgorithm.PKIX_ECDSA_P256_SHA_256)
+                    .minSigningCertificateLifetime(Duration.ofMinutes(5))
+                    .enableRekorV2(true);
+        } else if (staging) {
             builder.sigstoreStagingDefaults();
         } else {
             builder.sigstorePublicDefaults();
@@ -95,7 +125,9 @@ public class Signing {
         }
 
         KeylessVerifier.Builder builder = KeylessVerifier.builder();
-        if (staging) {
+        if (trustedRoot != null) {
+            builder.trustedRootProvider(TrustedRootProvider.from(trustedRoot));
+        } else if (staging) {
             builder.sigstoreStagingDefaults();
         } else {
             builder.sigstorePublicDefaults();
