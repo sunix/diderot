@@ -28,23 +28,21 @@ import org.sunix.diderot.git.GitCli;
 import org.sunix.diderot.oci.OrasClient;
 import org.sunix.diderot.oci.Signing;
 import org.sunix.diderot.testutil.Git;
-import org.sunix.diderot.testutil.SigstoreConformanceToken;
+import org.sunix.diderot.testutil.TestSigstore;
 
-import dev.sigstore.oidc.client.OidcClients;
-import dev.sigstore.oidc.client.TokenStringOidcClient;
 
 /**
  * What a pinned signer is worth, end to end: a skill pushed to a real registry, signed for real
- * against sigstore's staging instance, and resolved by a project that pins who may sign it. The
+ * against a real sigstore (see {@link TestSigstore}), and resolved by a project that pins who may sign it. The
  * cases that matter are the refusals — wrong signer, and no signature at all — and what they leave
  * behind, which must be nothing. Skipped without a container runtime or a path to the test token.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class SignatureVerificationTest {
 
-    /** Who sigstore's published testing token authenticates as. */
-    private static final String IDENTITY = "untrusted-sa@sigstore-conformance.iam.gserviceaccount.com";
-    private static final String ISSUER = "https://accounts.google.com";
+    /** Who the test sigstore's tokens authenticate as (see {@link TestSigstore}). */
+    private static String IDENTITY;
+    private static String ISSUER;
     /** The publisher a project trusts — and nobody who can sign in these tests. */
     private static final String PUBLISHER =
             "https://github.com/sunix/ai-skills/.github/workflows/push-skill-to-oci.yml@refs/heads/main";
@@ -81,13 +79,10 @@ class SignatureVerificationTest {
                 Thread.sleep(300);
             }
         }
-        try {
-            SigstoreConformanceToken.fetch();
-        } catch (Exception e) {
-            assumeTrue(false, "sigstore conformance-testing token unreachable: " + e.getMessage());
-        }
-        signing = Signing.staging(
-                OidcClients.of(TokenStringOidcClient.from(SigstoreConformanceToken.provider())));
+        TestSigstore sigstore = TestSigstore.get();
+        signing = sigstore.signing();
+        IDENTITY = sigstore.identity();
+        ISSUER = sigstore.issuer();
     }
 
     @AfterAll
@@ -372,7 +367,7 @@ class SignatureVerificationTest {
 
     @Test
     void aSignatureCopiedFromOtherBytesIsRefusedWithoutAQuestion() throws Exception {
-        // A genuine staging signature, but over a different SKILL.md: what somebody gets by copying
+        // A genuine signature, but over a different SKILL.md: what somebody gets by copying
         // a real bundle onto content they changed. Its certificate names a real identity.
         Path otherBytes = tmp.resolve("other-bytes");
         Files.createDirectories(otherBytes);
@@ -416,7 +411,7 @@ class SignatureVerificationTest {
         };
     }
 
-    /** Publishes a skill with a real staging signature over its content, riding in the manifest. */
+    /** Publishes a skill with a real signature over its content, riding in the manifest. */
     private String publishSigned(String name) throws Exception {
         Path skillDir = skillDirectory(name);
         String repository = registryHostPort + "/skills/" + name;

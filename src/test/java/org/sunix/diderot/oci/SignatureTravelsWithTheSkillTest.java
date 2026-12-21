@@ -19,15 +19,13 @@ import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.io.TempDir;
 import org.sunix.diderot.core.ContentDigest;
 import org.sunix.diderot.testutil.Git;
-import org.sunix.diderot.testutil.SigstoreConformanceToken;
+import org.sunix.diderot.testutil.TestSigstore;
 
-import dev.sigstore.oidc.client.OidcClients;
-import dev.sigstore.oidc.client.TokenStringOidcClient;
 
 /**
  * A signature over content, carried by the artifact it belongs to: signed once, published under two
  * tags, and readable back from either — which is what signing the content rather than the manifest
- * buys. Real registry in a container, real staging signature; skipped without either.
+ * buys. Real registry in a container, real signature from the test sigstore; skipped without docker.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class SignatureTravelsWithTheSkillTest {
@@ -64,13 +62,8 @@ class SignatureTravelsWithTheSkillTest {
                 Thread.sleep(300);
             }
         }
-        try {
-            SigstoreConformanceToken.fetch();
-        } catch (Exception e) {
-            assumeTrue(false, "sigstore conformance-testing token unreachable: " + e.getMessage());
-        }
-        signing = Signing.staging(
-                OidcClients.of(TokenStringOidcClient.from(SigstoreConformanceToken.provider())));
+        TestSigstore sigstore = TestSigstore.get();
+        signing = sigstore.signing();
     }
 
     @AfterAll
