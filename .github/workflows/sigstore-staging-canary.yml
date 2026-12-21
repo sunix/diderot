@@ -1,0 +1,29 @@
+name: Sigstore staging canary
+
+# CI signs against a private sigstore it starts in containers (#106): nothing outside this
+# repository can turn a pull request red. This runs the same signing tests against sigstore's
+# staging instance instead, once a day, so a change there is still seen, just no longer by every
+# contributor at once. Staging is where sigstore rolls out what production gets next: on
+# 2026-12-18 it rotated its TUF root to keys sigstore-java 2.4.0 can't verify (making-of part 20),
+# and this job stays red until a sigstore-java release reads them.
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  staging:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - run: >
+          ./mvnw -B test -Ddiderot.sigstore=staging
+          -Dtest='SigningTest,SignatureVerificationTest,SignatureTravelsWithTheSkillTest'
