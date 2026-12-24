@@ -113,7 +113,7 @@
                  bridge has no backend to discover, so it has none of that. -->
             <groupId>org.slf4j</groupId>
             <artifactId>jcl-over-slf4j</artifactId>
-            <version>2.0.18</version>
+            <version>2.0.20</version>
         </dependency>
         <dependency>
             <groupId>io.quarkiverse.oras</groupId>
