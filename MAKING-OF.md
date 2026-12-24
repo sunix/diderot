@@ -5,7 +5,7 @@ and the implementation work — kept here for new contributors, or anyone curiou
 together. Written in a blog-ish style rather than as formal docs, split into one post per
 chapter so each stays a readable size. Updated on request as the work progresses.*
 
-*Last updated: 2026-12-18.*
+*Last updated: 2026-12-24.*
 
 ## Posts
 
@@ -131,3 +131,9 @@ chapter so each stays a readable size. Updated on request as the work progresses
     every signing test fails: Sigstore staging rotated its TUF root to P-384 keys, valid when
     checked with an independent library, and sigstore-java 2.4.0 reads only P-256 ones. Fixed
     upstream, not released yet, and a warning for the day the public root does the same.
+21. [A Sigstore of our own](doc/making-of/21-a-sigstore-of-our-own.md) — after part 20, a change
+    to Sigstore staging could turn every pull request red. The signing tests now start Fulcio, a CT
+    log, Rekor v2, a timestamp authority and an OIDC issuer in containers, and sign against them
+    for real. Why the smallest Sigstore sigstore-java's signer accepts is five servers, not two, a
+    log whose first entry can't be serialized, keys Go won't parse without their curve, and staging
+    kept as a daily canary.
