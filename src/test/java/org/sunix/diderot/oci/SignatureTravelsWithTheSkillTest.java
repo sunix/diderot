@@ -2,12 +2,7 @@ package org.sunix.diderot.oci;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Optional;
@@ -17,22 +12,21 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.io.TempDir;
+import org.testcontainers.containers.GenericContainer;
 import org.sunix.diderot.core.ContentDigest;
-import org.sunix.diderot.testutil.Git;
-import org.sunix.diderot.testutil.SigstoreConformanceToken;
+import org.sunix.diderot.testutil.TestSigstore;
+import org.sunix.diderot.testutil.TestRegistry;
 
-import dev.sigstore.oidc.client.OidcClients;
-import dev.sigstore.oidc.client.TokenStringOidcClient;
 
 /**
  * A signature over content, carried by the artifact it belongs to: signed once, published under two
  * tags, and readable back from either — which is what signing the content rather than the manifest
- * buys. Real registry in a container, real staging signature; skipped without either.
+ * buys. Real registry in a container, real signature from the test sigstore; skipped without docker.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class SignatureTravelsWithTheSkillTest {
 
-    static String containerId;
+    static GenericContainer<?> registry;
     static String registryHostPort;
     static Signing signing;
 
@@ -41,42 +35,16 @@ class SignatureTravelsWithTheSkillTest {
 
     @BeforeAll
     void startRegistryAndSigner() throws Exception {
-        try {
-            Git.run(Path.of("."), "docker", "version");
-        } catch (Exception e) {
-            assumeTrue(false, "docker not available: " + e.getMessage());
-        }
-        containerId = Git.run(Path.of("."), "docker", "run", "-d", "--rm",
-                "-p", "127.0.0.1:0:5000", "registry:2").trim();
-        registryHostPort = Git.run(Path.of("."), "docker", "port", containerId, "5000/tcp")
-                .trim().lines().findFirst().orElseThrow();
-        HttpClient http = HttpClient.newHttpClient();
-        HttpRequest ping = HttpRequest.newBuilder(URI.create("http://" + registryHostPort + "/v2/")).build();
-        long deadline = System.currentTimeMillis() + 30_000;
-        while (true) {
-            try {
-                http.send(ping, HttpResponse.BodyHandlers.discarding());
-                break;
-            } catch (Exception e) {
-                if (System.currentTimeMillis() > deadline) {
-                    throw new IllegalStateException("registry:2 did not become ready", e);
-                }
-                Thread.sleep(300);
-            }
-        }
-        try {
-            SigstoreConformanceToken.fetch();
-        } catch (Exception e) {
-            assumeTrue(false, "sigstore conformance-testing token unreachable: " + e.getMessage());
-        }
-        signing = Signing.staging(
-                OidcClients.of(TokenStringOidcClient.from(SigstoreConformanceToken.provider())));
+        registry = TestRegistry.start();
+        registryHostPort = TestRegistry.hostPort(registry);
+        TestSigstore sigstore = TestSigstore.get();
+        signing = sigstore.signing();
     }
 
     @AfterAll
     void stopRegistry() throws Exception {
-        if (containerId != null) {
-            Git.run(Path.of("."), "docker", "rm", "-f", containerId);
+        if (registry != null) {
+            registry.stop();
         }
     }
 

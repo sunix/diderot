@@ -4,15 +4,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -24,32 +19,31 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.io.TempDir;
+import org.testcontainers.containers.GenericContainer;
 import org.sunix.diderot.git.GitCli;
 import org.sunix.diderot.oci.OrasClient;
 import org.sunix.diderot.oci.Signing;
-import org.sunix.diderot.testutil.Git;
-import org.sunix.diderot.testutil.SigstoreConformanceToken;
+import org.sunix.diderot.testutil.TestSigstore;
+import org.sunix.diderot.testutil.TestRegistry;
 
-import dev.sigstore.oidc.client.OidcClients;
-import dev.sigstore.oidc.client.TokenStringOidcClient;
 
 /**
  * What a pinned signer is worth, end to end: a skill pushed to a real registry, signed for real
- * against sigstore's staging instance, and resolved by a project that pins who may sign it. The
+ * against a real sigstore (see {@link TestSigstore}), and resolved by a project that pins who may sign it. The
  * cases that matter are the refusals — wrong signer, and no signature at all — and what they leave
  * behind, which must be nothing. Skipped without a container runtime or a path to the test token.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class SignatureVerificationTest {
 
-    /** Who sigstore's published testing token authenticates as. */
-    private static final String IDENTITY = "untrusted-sa@sigstore-conformance.iam.gserviceaccount.com";
-    private static final String ISSUER = "https://accounts.google.com";
+    /** Who the test sigstore's tokens authenticate as (see {@link TestSigstore}). */
+    private static String IDENTITY;
+    private static String ISSUER;
     /** The publisher a project trusts — and nobody who can sign in these tests. */
     private static final String PUBLISHER =
             "https://github.com/sunix/ai-skills/.github/workflows/push-skill-to-oci.yml@refs/heads/main";
 
-    static String containerId;
+    static GenericContainer<?> registry;
     static String registryHostPort;
     static Signing signing;
 
@@ -58,42 +52,18 @@ class SignatureVerificationTest {
 
     @BeforeAll
     void startRegistryAndSigner() throws Exception {
-        try {
-            Git.run(Path.of("."), "docker", "version");
-        } catch (Exception e) {
-            assumeTrue(false, "docker not available: " + e.getMessage());
-        }
-        containerId = Git.run(Path.of("."), "docker", "run", "-d", "--rm",
-                "-p", "127.0.0.1:0:5000", "registry:2").trim();
-        registryHostPort = Git.run(Path.of("."), "docker", "port", containerId, "5000/tcp")
-                .trim().lines().findFirst().orElseThrow();
-        HttpClient http = HttpClient.newHttpClient();
-        HttpRequest ping = HttpRequest.newBuilder(URI.create("http://" + registryHostPort + "/v2/")).build();
-        long deadline = System.currentTimeMillis() + 30_000;
-        while (true) {
-            try {
-                http.send(ping, HttpResponse.BodyHandlers.discarding());
-                break;
-            } catch (Exception e) {
-                if (System.currentTimeMillis() > deadline) {
-                    throw new IllegalStateException("registry:2 did not become ready", e);
-                }
-                Thread.sleep(300);
-            }
-        }
-        try {
-            SigstoreConformanceToken.fetch();
-        } catch (Exception e) {
-            assumeTrue(false, "sigstore conformance-testing token unreachable: " + e.getMessage());
-        }
-        signing = Signing.staging(
-                OidcClients.of(TokenStringOidcClient.from(SigstoreConformanceToken.provider())));
+        registry = TestRegistry.start();
+        registryHostPort = TestRegistry.hostPort(registry);
+        TestSigstore sigstore = TestSigstore.get();
+        signing = sigstore.signing();
+        IDENTITY = sigstore.identity();
+        ISSUER = sigstore.issuer();
     }
 
     @AfterAll
     void stopRegistry() throws Exception {
-        if (containerId != null) {
-            Git.run(Path.of("."), "docker", "rm", "-f", containerId);
+        if (registry != null) {
+            registry.stop();
         }
     }
 
@@ -372,7 +342,7 @@ class SignatureVerificationTest {
 
     @Test
     void aSignatureCopiedFromOtherBytesIsRefusedWithoutAQuestion() throws Exception {
-        // A genuine staging signature, but over a different SKILL.md: what somebody gets by copying
+        // A genuine signature, but over a different SKILL.md: what somebody gets by copying
         // a real bundle onto content they changed. Its certificate names a real identity.
         Path otherBytes = tmp.resolve("other-bytes");
         Files.createDirectories(otherBytes);
@@ -416,7 +386,7 @@ class SignatureVerificationTest {
         };
     }
 
-    /** Publishes a skill with a real staging signature over its content, riding in the manifest. */
+    /** Publishes a skill with a real signature over its content, riding in the manifest. */
     private String publishSigned(String name) throws Exception {
         Path skillDir = skillDirectory(name);
         String repository = registryHostPort + "/skills/" + name;

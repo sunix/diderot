@@ -125,6 +125,13 @@
             <artifactId>quarkus-junit5</artifactId>
             <scope>test</scope>
         </dependency>
+        <dependency>
+            <!-- Containers for tests: registry:2 and the private Sigstore (making-of part 21).
+                 Version managed by the Quarkus BOM. -->
+            <groupId>org.testcontainers</groupId>
+            <artifactId>testcontainers</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>
