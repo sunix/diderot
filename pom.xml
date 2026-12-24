@@ -72,7 +72,7 @@
                  a classic source of subtle bugs, so this is not reimplemented here. -->
             <groupId>org.semver4j</groupId>
             <artifactId>semver4j</artifactId>
-            <version>6.0.0</version>
+            <version>6.2.0</version>
         </dependency>
         <dependency>
             <groupId>dev.sigstore</groupId>
