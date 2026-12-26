@@ -408,3 +408,133 @@ $ ./mvnw test -Dtest=OciRoundTripTest
 
 `ArchiveUtils.untar` is still the one extracting here. It's the line #94 replaces once this branch
 merges `main` again.
+
+## One extractor for both formats
+
+*Commit [87779b8](https://github.com/sunix/diderot/pull/90/commits/87779b8df6c0b0b49a0e2012c28e853d8d0cbf04),
+on top of #90 rebased onto `main` after #94. Open `OrasClient.java` (`skillLayers`, `extractLayer`),
+`SkillArchive.java`, and `OciRoundTripTest.java`
+(`refusesAnAgentSkillsTarballWritingThroughChainedSymlinks`).*
+
+The section above ended on a promise: once this branch caught up with `main`, the Agent Skills
+layer would stop going through `ArchiveUtils.untar` and go through #94's extractor instead. #94 was
+merged, then #107 and six Dependabot updates, and #90 no longer applied. Sun asked me to rebase it
+and fix the conflicts. Here is what a skill in the Agent Skills format has to do now. Copilot's three
+entries are `a -> ..`, `b -> a/..` and then `b/payload`, packed this time in the spec's format and
+pushed by hand like the other tests in this chapter:
+
+```java
+for (String[] link : new String[][] {{"chain/a", ".."}, {"chain/b", "a/.."}}) {
+    var entry = new TarArchiveEntry(link[0], TarArchiveEntry.LF_SYMLINK);
+    entry.setLinkName(link[1]);
+    ...
+}
+var entry = new TarArchiveEntry("chain/b/payload");
+...
+pushAgentSkillsArtifact(repository, "1.0.0", bytes.toByteArray());
+
+var e = assertThrows(Exception.class, () -> oras.cachedPull(repository, digest));
+
+assertTrue(e.getMessage().contains("symlink"), "the refusal says why: " + e.getMessage());
+try (var found = Files.walk(cache)) {
+    assertTrue(found.noneMatch(p -> p.getFileName().toString().equals("payload")),
+            "nothing was written through the links");
+}
+```
+
+I copied that one method into the test file as it was before the rebase, ran it against the old
+`OrasClient`, and watched the first assertion:
+
+```console
+$ ./mvnw test -Dtest='OciRoundTripTest#refusesAnAgentSkillsTarballWritingThroughChainedSymlinks'
+[ERROR]   OciRoundTripTest.refusesAnAgentSkillsTarballWritingThroughChainedSymlinks:291 Expected java.lang.Exception to be thrown, but nothing was thrown.
+[ERROR] Tests run: 1, Failures: 1, Errors: 0, Skipped: 0
+```
+
+Nothing was thrown, so the old code took the pull as a skill. That's the hole from part 18, through
+the door this pull request opened.
+
+### Where the conflicts were
+
+Almost all of them were in `OrasClient`, and they came from #90 and #94 each fixing the same
+method. Before #94, #90 read the manifest and, for the Agent Skills artifact type, went down its own
+path, `pullAgentSkill`, ending in `ArchiveUtils.untar`. #94 also reads the manifest first, but for
+another reason: it extracts diderot's own layers itself. Its `skillLayers` returns the layers to
+extract, or `null` to leave the artifact to the SDK. So I didn't carry #90's separate path over.
+The Agent Skills format became one more case of `skillLayers`:
+
+```java
+Manifest manifest = registry.getManifest(ref);
+List<Layer> all = manifest.getLayers() == null ? List.of() : manifest.getLayers();
+if (AGENT_SKILLS_ARTIFACT_TYPE.equals(manifest.getArtifactTypeAsString())) {
+    List<Layer> content = all.stream()
+            .filter(layer -> AGENT_SKILLS_CONTENT_MEDIA_TYPE.equals(layer.getMediaType()))
+            .toList();
+    if (content.size() != 1) {
+        throw new IOException("Expected one " + AGENT_SKILLS_CONTENT_MEDIA_TYPE + " layer in " + ref
+                + ", found " + content.size());
+    }
+    return content;
+}
+if (!SKILL_ARTIFACT_TYPE.equals(manifest.getArtifactTypeAsString())) {
+    return null;
+}
+```
+
+Look at where that `if` sits. It comes before the check that returns `null` for anything not in
+diderot's format, so the spec's layer never reaches the SDK. From there on, the two formats share
+everything: `cachedPull` calls `extractLayer` for each returned layer, and `extractLayer` is #94's,
+unchanged:
+
+```java
+registry.fetchBlob(ref.withDigest(digest), blob);
+String actual = SupportedAlgorithm.fromDigest(digest).digest(blob);
+...
+try (InputStream raw = Files.newInputStream(blob); InputStream tar = new GZIPInputStream(raw)) {
+    SkillArchive.extract(tar, dest);
+} catch (IOException e) {
+    String why = e.getMessage() != null ? e.getMessage()
+            : "not a readable tar+gzip layer (" + e.getClass().getSimpleName() + ")";
+    throw new IOException("Refusing the content of " + ref + ": " + why, e);
+}
+```
+
+That covers more than the symlinks. Four fixes in this chapter had been written twice, once here
+and once in #94: the tarball left in `/tmp`, the stream left open on a layer that isn't gzip, the
+refusal that didn't name the artifact, and the image index Copilot noticed. Here, #94's fixes are
+the ones that ship. The blob sits in the cache slot and is deleted in a `finally`, the try has two
+resources, the message names the artifact, and an index is handed to the SDK before any manifest
+is read. The two commits that fixed them on this branch now carry only their tests,
+which pass against #94's code. The parts no other branch touched kept the shape they had in #90:
+the `SKILL.md` check before a slot is cached, the slot an older diderot filled with a tarball being
+pulled again, and the dedicated `NotASkillException`.
+
+### Proof
+
+The same test, against the rebased branch:
+
+```console
+$ ./mvnw test -Dtest='OciRoundTripTest#refusesAnAgentSkillsTarballWritingThroughChainedSymlinks'
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+```
+
+The message is the one a user would read. I got it by temporarily making the assertion fail,
+because that prints the message:
+
+```text
+Refusing the content of localhost:32792/skills/chain@sha256:8405ffcb…: entry chain/b/payload goes through the symlink chain/b
+```
+
+It's the wording `SkillArchiveTest` checks for diderot's own format, which shows the layer went
+through the same extractor. Then the whole build, the Agent Skills tests included:
+
+```console
+$ ./mvnw verify
+[INFO] Tests run: 12, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 2.356 s -- in org.sunix.diderot.oci.OciRoundTripTest
+[INFO] Tests run: 151, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+```
+
+That leaves #92 as the next step for this format. diderot now reads the spec's artifacts as
+strictly as its own. It doesn't verify their signatures yet.
