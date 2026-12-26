@@ -233,6 +233,51 @@ class OciRoundTripTest {
     }
 
     /**
+     * Copilot's first case on #90, in the Agent Skills format: {@code a -> ..}, {@code b -> a/..},
+     * then {@code b/payload}. Each name stays inside, but on disk {@code b} goes through {@code a}
+     * and {@code payload} lands above the extraction directory. Since #94 both formats are extracted
+     * by {@link SkillArchive}, which follows the links the way the filesystem will.
+     */
+    @Test
+    void refusesAnAgentSkillsTarballWritingThroughChainedSymlinks() throws Exception {
+        var bytes = new ByteArrayOutputStream();
+        try (var tar = new TarArchiveOutputStream(new GZIPOutputStream(bytes))) {
+            byte[] skill = "---\nname: chain\n---\n".getBytes(StandardCharsets.UTF_8);
+            var skillMd = new TarArchiveEntry("chain/SKILL.md");
+            skillMd.setSize(skill.length);
+            tar.putArchiveEntry(skillMd);
+            tar.write(skill);
+            tar.closeArchiveEntry();
+            for (String[] link : new String[][] {{"chain/a", ".."}, {"chain/b", "a/.."}}) {
+                var entry = new TarArchiveEntry(link[0], TarArchiveEntry.LF_SYMLINK);
+                entry.setLinkName(link[1]);
+                tar.putArchiveEntry(entry);
+                tar.closeArchiveEntry();
+            }
+            byte[] payload = "written through two links\n".getBytes(StandardCharsets.UTF_8);
+            var entry = new TarArchiveEntry("chain/b/payload");
+            entry.setSize(payload.length);
+            tar.putArchiveEntry(entry);
+            tar.write(payload);
+            tar.closeArchiveEntry();
+        }
+        String repository = registryHostPort + "/skills/chain";
+        pushAgentSkillsArtifact(repository, "1.0.0", bytes.toByteArray());
+        Path cache = tmp.resolve("oci-cache-chain");
+        OrasClient oras = new OrasClient(cache);
+        String digest = oras.resolveDigest(repository + ":1.0.0");
+
+        var e = org.junit.jupiter.api.Assertions.assertThrows(Exception.class,
+                () -> oras.cachedPull(repository, digest));
+
+        assertTrue(e.getMessage().contains("symlink"), "the refusal says why: " + e.getMessage());
+        try (var found = Files.walk(cache)) {
+            assertTrue(found.noneMatch(p -> p.getFileName().toString().equals("payload")),
+                    "nothing was written through the links");
+        }
+    }
+
+    /**
      * Copilot's second case on #90: a skill reached through an image index. {@code pullArtifact}
      * walks an index, {@code getManifest} refuses one, so reading the manifest first must not cost
      * that path.
