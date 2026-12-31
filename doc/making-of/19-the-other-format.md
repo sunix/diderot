@@ -224,28 +224,57 @@ In plain words: if the packing list says "Agent Skills", take the one box the sp
 "A Skill Artifact MUST contain exactly one content layer"), and refuse the parcel if there are zero
 or two. diderot opens that box itself, with no sticker needed, the same way it opens its own boxes.
 
-**The proof.** The test from [the goal](#the-goal) writes the parcel by hand, the way `skills-oci`
-does, then runs a whole `update`, `install` and `status`:
+**The proof.** The test is `pullsASkillPublishedInTheAgentSkillsFormat`, in
+`OciRoundTripTest.java`. It writes a skill to disk, publishes it the way `skills-oci` does (the
+manifest is written by hand, as shown in [the goal](#the-goal)), declares it in a `diderot.yaml`,
+then does what a user would: `update`, `install`, `status`. The logs below point at line numbers,
+so they are marked in the code:
 
 ```java
-String pushedDigest = pushAgentSkillsArtifact(repository, "1.0.0", tarGz(skillDir));
-...
-LockFile lock = workspace.update();
-assertEquals(pushedDigest, lock.skills.get(0).resolved);
-...
-workspace.install(null);
-assertEquals("---\nname: my-skill\n---\nFrom skills-oci.\n",
-        Files.readString(installed.resolve("SKILL.md")));
+@Test
+void pullsASkillPublishedInTheAgentSkillsFormat() throws Exception {
+    Path skillDir = tmp.resolve("agent-skill-src/my-skill");
+    Files.createDirectories(skillDir.resolve("scripts"));
+    Files.writeString(skillDir.resolve("SKILL.md"), "---\nname: my-skill\n---\nFrom skills-oci.\n");
+    Files.writeString(skillDir.resolve("scripts/run.sh"), "echo hi\n");
+    String sourceTreeDigest = "tree:" + GitTreeHasher.treeSha(skillDir);
+
+    String repository = registryHostPort + "/skills/my-skill";
+    String pushedDigest = pushAgentSkillsArtifact(repository, "1.0.0", tarGz(skillDir));
+    // ... a diderot.yaml declaring oci://<repository> at version 1.0.0,
+    // ... and the cache folder 0.9.0 left behind (change 3)
+
+    LockFile lock = workspace.update();                                  // line 175
+    assertEquals(pushedDigest, lock.skills.get(0).resolved);
+    assertEquals(sourceTreeDigest, lock.skills.get(0).digest, "...");    // line 177
+
+    workspace.install(null);
+    Path installed = project.resolve(".claude/skills/my-skill");
+    assertEquals("---\nname: my-skill\n---\nFrom skills-oci.\n",
+            Files.readString(installed.resolve("SKILL.md")));
+    assertTrue(Files.isRegularFile(installed.resolve("scripts/run.sh")));
+    assertEquals(0, workspace.status(null));
+}
 ```
 
-With those lines removed from `skillLayers`, it fails on #88's own error:
+To see it fail, I switched change 1 off in `skillLayers`. This is the exact edit, so an Agent
+Skills artifact goes back to the ORAS library as before:
+
+```diff
+-        if (AGENT_SKILLS_ARTIFACT_TYPE.equals(manifest.getArtifactTypeAsString())) {
++        if (false && AGENT_SKILLS_ARTIFACT_TYPE.equals(manifest.getArtifactTypeAsString())) {
+```
+
+The test stops at line 175: `update` throws #88's own error.
 
 ```console
 [ERROR]   OciRoundTripTest.pullsASkillPublishedInTheAgentSkillsFormat:175 » IO Skill 'my-skill': no SKILL.md in localhost:32795/skills/my-skill:1.0.0
 ```
 
-With them back, the same test gets through `update`, `install` and `status`. The skill is locked
-under the pushed digest, and the installed `SKILL.md` is the one that was published:
+With the line restored, `update` goes through and every assertion after it holds. The lock points
+at the pushed digest, and the locked fingerprint is the source directory's. The installed
+`SKILL.md` and `scripts/run.sh` are the published ones, and `status` returns 0, meaning nothing
+drifted:
 
 ```console
 $ ./mvnw test -Dtest='OciRoundTripTest#pullsASkillPublishedInTheAgentSkillsFormat'
@@ -273,28 +302,53 @@ if (!holdsSkill(pulling)) {
 Files.move(pulling, content, StandardCopyOption.ATOMIC_MOVE);
 ```
 
-**The proof.** `updateRefusesAnArtifactWithoutSkillMd` pushes a directory with only a `README.md`
-and already checked the refusal. It now also checks that nothing was cached:
+**The proof.** The test is `updateRefusesAnArtifactWithoutSkillMd`. It already existed, and
+checked the refusal. It now also checks the cache:
 
 ```java
-var e = assertThrows(Exception.class, workspace::update);
-assertTrue(e.getMessage().contains("SKILL.md"));
-try (var slots = Files.list(tmp.resolve("oci-cache-2"))) {
-    assertTrue(slots.noneMatch(slot -> Files.exists(slot.resolve("content"))),
-            "an artifact refused for having no SKILL.md is not cached, "
-                    + "or every later run would be served the same refusal");
+@Test
+void updateRefusesAnArtifactWithoutSkillMd() throws Exception {
+    Path notASkill = tmp.resolve("not-a-skill");
+    Files.createDirectories(notASkill);
+    Files.writeString(notASkill.resolve("README.md"), "no SKILL.md here\n");
+    OrasClient oras = new OrasClient(tmp.resolve("oci-cache-2"));
+    String repository = registryHostPort + "/skills/not-a-skill";
+    oras.push(notASkill, repository + ":v1");
+    // ... a diderot.yaml declaring oci://<repository> at version v1
+
+    var e = assertThrows(Exception.class, workspace::update);
+    assertTrue(e.getMessage().contains("SKILL.md"));
+    try (var slots = Files.list(tmp.resolve("oci-cache-2"))) {
+        assertTrue(slots.noneMatch(slot -> Files.exists(slot.resolve("content"))),   // line 135
+                "an artifact refused for having no SKILL.md is not cached, "
+                        + "or every later run would be served the same refusal");
+    }
 }
 ```
 
-To get the red run, I put back 0.9.0's order, moving into the cache first and checking afterwards.
-The refusal still happens, but it leaves a cached copy behind:
+To see it fail, I put back 0.9.0's order in `cachedPull`, moving into the cache first and checking
+afterwards:
+
+```diff
+-            if (!holdsSkill(pulling)) {
+-                deleteRecursively(pulling);
+-                throw new NotASkillException("no SKILL.md in " + ref);
+-            }
+             Files.move(pulling, content, StandardCopyOption.ATOMIC_MOVE);
++            if (!holdsSkill(content)) {
++                throw new NotASkillException("no SKILL.md in " + ref);
++            }
+```
+
+The refusal still happens, so the first two assertions pass. Line 135 fails, because a cached copy
+was left behind:
 
 ```console
 [ERROR]   OciRoundTripTest.updateRefusesAnArtifactWithoutSkillMd:135 an artifact refused for having no SKILL.md is not cached, or every later run would be served the same refusal ==> expected: <true> but was: <false>
 ```
 
-With the check back before the move, the artifact is still refused, and this time the cache holds
-nothing for it:
+With the check back before the move, all three assertions hold: `update` throws, its message names
+`SKILL.md`, and no cache folder holds a `content` directory:
 
 ```console
 $ ./mvnw test -Dtest='OciRoundTripTest#updateRefusesAnArtifactWithoutSkillMd'
@@ -318,29 +372,44 @@ if (Files.isDirectory(content) && !holdsSkill(content)) {
 }
 ```
 
-**The proof.** The same test as change 1 doesn't start from an empty cache. Before running
-`update`, it plants exactly what 0.9.0 left behind:
+**The proof.** It's the test from change 1, `pullsASkillPublishedInTheAgentSkillsFormat`,
+looked at from another angle. It doesn't start from an empty cache: before `update`, it plants
+exactly what 0.9.0 left behind, the closed box in the folder named after the artifact's
+fingerprint. Then line 177 checks which fingerprint got locked:
 
 ```java
+String sourceTreeDigest = "tree:" + GitTreeHasher.treeSha(skillDir);
+String pushedDigest = pushAgentSkillsArtifact(repository, "1.0.0", tarGz(skillDir));
+...
 // The slot diderot 0.9.0 cached for this artifact, holding the unextracted tarball
 Path staleSlot = tmp.resolve("oci-cache-as").resolve(pushedDigest.replace(':', '-'))
         .resolve("content");
 Files.createDirectories(staleSlot);
 Files.write(staleSlot.resolve("my-skill.tar.gz"), tarGz(skillDir));
 ...
-assertEquals(sourceTreeDigest, lock.skills.get(0).digest,
+LockFile lock = workspace.update();
+assertEquals(pushedDigest, lock.skills.get(0).resolved);
+assertEquals(sourceTreeDigest, lock.skills.get(0).digest,                                     // line 177
         "the locked content is the published directory, not the tarball an older diderot cached");
 ```
 
-Without the clean-up, nothing fails loudly, and that is the danger. diderot serves the cached
-folder and locks a fingerprint of the closed box instead of the skill:
+To see it fail, I switched the clean-up off:
+
+```diff
+-        if (Files.isDirectory(content) && !holdsSkill(content)) {
++        if (false && Files.isDirectory(content) && !holdsSkill(content)) {
+```
+
+Nothing fails loudly, and that is the danger. `update` succeeds by serving the planted folder, and
+line 177 catches it: the locked fingerprint is the closed box's, not the skill's.
 
 ```console
 [ERROR]   OciRoundTripTest.pullsASkillPublishedInTheAgentSkillsFormat:177 the locked content is the published directory, not the tarball an older diderot cached ==> expected: <tree:376a69ab5a894caf6dfbb3c7459057fb3ebee74f> but was: <tree:282ef1e60cf1b8a287729110fa62be8b630f89ee>
 ```
 
-With the clean-up back, the planted folder is deleted and the artifact pulled again. The locked
-fingerprint is the published directory's, `tree:376a…`, the one the red run expected:
+With the clean-up back, the planted folder is deleted and the artifact is pulled again. Line 177
+then sees the source directory's fingerprint, `tree:376a…`, the value the red run expected, and the
+rest of the test passes as in change 1:
 
 ```console
 $ ./mvnw test -Dtest='OciRoundTripTest#pullsASkillPublishedInTheAgentSkillsFormat'
