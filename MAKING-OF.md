@@ -5,7 +5,7 @@ and the implementation work — kept here for new contributors, or anyone curiou
 together. Written in a blog-ish style rather than as formal docs, split into one post per
 chapter so each stays a readable size. Updated on request as the work progresses.*
 
-*Last updated: 2026-12-24.*
+*Last updated: 2026-12-26.*
 
 ## Posts
 
@@ -125,6 +125,14 @@ chapter so each stays a readable size. Updated on request as the work progresses
     request, so a release doesn't wait on a feature. Then the SDK's own critical advisory for the
     same hole, fixed ten weeks before 0.9.0, an upgrade that turns out to be the only fix for
     skills behind an index, and Dependabot.
+19. [Reading the other format](doc/making-of/19-the-other-format.md) — the first contribution from
+    outside: Valentin Delaye's #90 lets diderot install skills published in the Agent Skills OCI
+    format, which turned out to be an open specification with two implementations. A cache that
+    kept serving a refusal, a tarball left in `/tmp` on every pull, a hostile archive refused
+    without saying why. And the bigger question: the spec signs the manifest and keeps the
+    signature beside it, part 8's road not taken, so diderot reads its format, will verify its
+    signatures (#92), and will propose its own way of signing to the spec. Rebased onto part 18's fix, the
+    spec's layer goes through diderot's own extractor too.
 20. [Release day, in red](doc/making-of/20-release-day-reds.md) — 0.10.0 ships without its
     Windows binary: the runner image lost `unzip`, so the Maven wrapper fetched the `.tar.gz` and
     checked it against the `.zip`'s checksum. The Windows build moves to `mvnw.cmd`. The same hour,

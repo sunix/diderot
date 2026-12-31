@@ -36,6 +36,11 @@ public class OrasClient {
     /** The artifactType identifying a diderot skill in a registry. */
     public static final String SKILL_ARTIFACT_TYPE = "application/vnd.diderot.skill.v1";
 
+    /** The artifactType {@code skills-oci push} writes. */
+    public static final String AGENT_SKILLS_ARTIFACT_TYPE = "application/vnd.agentskills.skill.v1";
+
+    static final String AGENT_SKILLS_CONTENT_MEDIA_TYPE = "application/vnd.agentskills.skill.content.v1.tar+gzip";
+
     /** Manifest annotation carrying the git-tree digest of the pushed directory. */
     public static final String TREE_DIGEST_ANNOTATION = "org.sunix.diderot.tree-digest";
 
@@ -77,10 +82,19 @@ public class OrasClient {
      * Ensures the artifact pinned by {@code digest} is present in the local cache and returns the
      * directory holding the skill content. Pulls at most once per digest; cached content is
      * immutable by construction (digest-addressed).
+     *
+     * <p>An artifact without a {@code SKILL.md} is never cached, and a cached slot without one is
+     * pulled again: a digest-addressed slot would otherwise serve it on every later run.
+     *
+     * @throws NotASkillException when the artifact holds no {@code SKILL.md}
      */
     public Path cachedPull(String repository, String digest) throws IOException {
         Path slot = cacheRoot.resolve(digest.replace(':', '-'));
         Path content = slot.resolve("content");
+        if (Files.isDirectory(content) && !holdsSkill(content)) {
+            // diderot 0.9.0 and earlier cached Agent Skills artifacts as their unextracted tarball
+            deleteRecursively(content);
+        }
         if (!Files.isDirectory(content)) {
             Path pulling = slot.resolve("pulling");
             deleteRecursively(pulling);
@@ -96,15 +110,33 @@ public class OrasClient {
                     extractLayer(registry, containerRef, layer, pulling);
                 }
             }
+            if (!holdsSkill(pulling)) {
+                deleteRecursively(pulling);
+                throw new NotASkillException("no SKILL.md in " + ref);
+            }
             Files.move(pulling, content, StandardCopyOption.ATOMIC_MOVE);
         }
         return contentRoot(content);
     }
 
+    private static boolean holdsSkill(Path pulled) throws IOException {
+        return Files.isRegularFile(contentRoot(pulled).resolve("SKILL.md"));
+    }
+
+    public static final class NotASkillException extends IOException {
+        NotASkillException(String message) {
+            super(message);
+        }
+    }
+
     /**
-     * The layers of a diderot skill, which diderot extracts itself, or {@code null} for anything
-     * else, which goes through the SDK's {@code pullArtifact} as before. That includes an image
-     * index, which {@code getManifest} would refuse while {@code pullArtifact} walks it.
+     * The layers of a skill, which diderot extracts itself, or {@code null} for anything else, which
+     * goes through the SDK's {@code pullArtifact} as before. That includes an image index, which
+     * {@code getManifest} would refuse while {@code pullArtifact} walks it.
+     *
+     * <p>Two formats are skills: diderot's own, whose layers carry the SDK's unpack annotation, and
+     * the Agent Skills format {@code skills-oci push} writes, whose one content layer doesn't. The
+     * SDK would store that layer as a file, so it is extracted here too.
      *
      * <p>Extracting here rather than in the SDK is about whose tarball this is: anyone who can push
      * to the registry, and it is extracted before any signer is checked. The SDK's {@code untar}
@@ -116,10 +148,20 @@ public class OrasClient {
             return null;
         }
         Manifest manifest = registry.getManifest(ref);
+        List<Layer> all = manifest.getLayers() == null ? List.of() : manifest.getLayers();
+        if (AGENT_SKILLS_ARTIFACT_TYPE.equals(manifest.getArtifactTypeAsString())) {
+            List<Layer> content = all.stream()
+                    .filter(layer -> AGENT_SKILLS_CONTENT_MEDIA_TYPE.equals(layer.getMediaType()))
+                    .toList();
+            if (content.size() != 1) {
+                throw new IOException("Expected one " + AGENT_SKILLS_CONTENT_MEDIA_TYPE + " layer in " + ref
+                        + ", found " + content.size());
+            }
+            return content;
+        }
         if (!SKILL_ARTIFACT_TYPE.equals(manifest.getArtifactTypeAsString())) {
             return null;
         }
-        List<Layer> all = manifest.getLayers() == null ? List.of() : manifest.getLayers();
         List<Layer> unpacked = all.stream()
                 .filter(layer -> layer.getAnnotations() != null
                         && "true".equals(layer.getAnnotations().get(Const.ANNOTATION_ORAS_UNPACK)))
