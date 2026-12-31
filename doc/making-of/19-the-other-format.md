@@ -3,7 +3,7 @@
 *Part nineteen of [diderot's making-of](../../MAKING-OF.md): the first contribution from outside,
 [#90](https://github.com/sunix/diderot/pull/90) by Valentin Delaye (it supersedes #89, a first try), lets diderot install skills
 published in the Agent Skills OCI format. Its review turned into a question bigger than the code:
-there is now an open specification for skills in OCI registries, it signs differently from diderot,
+there is now an [open specification](https://github.com/ThomasVitale/agents-skills-oci-artifacts-spec/blob/98376c2a7e8d668dee9bf943d04d7a0214fd7097/README.md) for skills in OCI registries, it signs differently from diderot,
 and diderot has to decide what to do about that.*
 
 ## The goal
@@ -67,19 +67,42 @@ Before reviewing a line, Sun asked the question the issue didn't answer: *what d
 more or less than diderot, or is it just a format?*
 
 It's both, and the format came first. Thomas Vitale wrote the
-[Agent Skills OCI Artifacts Specification](https://github.com/ThomasVitale/agents-skills-oci-artifacts-spec),
-a 0.1.0 draft from April 2026. It extends [agentskills.io](https://agentskills.io/specification),
-which defines what a skill looks like on disk and leaves distribution out. The spec defines the
-media types, a config blob that mirrors the `SKILL.md` frontmatter, a project manifest
-`skills.json`, a lock file `skills.lock.json`, collections as OCI image indexes, and signing with
-cosign. Its reference implementation is arconia-cli, in Java. `skills-oci`, by Mauricio Salatino,
+[Agent Skills OCI Artifacts Specification](https://github.com/ThomasVitale/agents-skills-oci-artifacts-spec).
+Its header reads `Version: 0.1.0`, `Status: Draft`, `Date: 2026-04-01`, and its
+[abstract](https://github.com/ThomasVitale/agents-skills-oci-artifacts-spec/blob/98376c2a7e8d668dee9bf943d04d7a0214fd7097/README.md#abstract) says what it is for:
+
+> This document specifies a standard method for packaging, distributing, signing, and tracking
+> Agent Skills using OCI Artifacts. It defines the OCI media types, manifest structure, config
+> schemas, annotation conventions, collection index format, lock file format, and supply-chain
+> security mechanisms required for interoperable skill distribution across any OCI-compliant
+> registry.
+
+It builds on [agentskills.io](https://agentskills.io/specification), which defines what a skill
+looks like on disk and leaves distribution out.
+[§1.3](https://github.com/ThomasVitale/agents-skills-oci-artifacts-spec/blob/98376c2a7e8d668dee9bf943d04d7a0214fd7097/README.md#13-relationship-to-the-agent-skills-specification) says so in two sentences:
+
+> This specification is an extension to the Agent Skills Specification. [...] This specification
+> does not modify any of those definitions.
+
+What it adds: the media types ([§3](https://github.com/ThomasVitale/agents-skills-oci-artifacts-spec/blob/98376c2a7e8d668dee9bf943d04d7a0214fd7097/README.md#3-media-types)), a config blob that
+"mirrors the `SKILL.md` frontmatter fields" ([§4.2](https://github.com/ThomasVitale/agents-skills-oci-artifacts-spec/blob/98376c2a7e8d668dee9bf943d04d7a0214fd7097/README.md#42-config-object-schema)), collections as
+OCI image indexes ([§5](https://github.com/ThomasVitale/agents-skills-oci-artifacts-spec/blob/98376c2a7e8d668dee9bf943d04d7a0214fd7097/README.md#5-skills-collection-artifact)), a project manifest `skills.json`
+([§6](https://github.com/ThomasVitale/agents-skills-oci-artifacts-spec/blob/98376c2a7e8d668dee9bf943d04d7a0214fd7097/README.md#6-skills-manifest-file)), a lock file `skills.lock.json` ([§7](https://github.com/ThomasVitale/agents-skills-oci-artifacts-spec/blob/98376c2a7e8d668dee9bf943d04d7a0214fd7097/README.md#7-lock-file)), and
+signing with cosign ([§8](https://github.com/ThomasVitale/agents-skills-oci-artifacts-spec/blob/98376c2a7e8d668dee9bf943d04d7a0214fd7097/README.md#8-supply-chain-security)). Its reference implementation, in
+[§11.1](https://github.com/ThomasVitale/agents-skills-oci-artifacts-spec/blob/98376c2a7e8d668dee9bf943d04d7a0214fd7097/README.md#111-arconia-cli)'s words, is arconia-cli, "a reference implementation of this
+specification in Java". `skills-oci`, by Mauricio Salatino,
 is a second implementation, in Go. A code search for the artifact type turned up more: a Python
 SDK, epos, harbor-mcp. Which makes it the closest thing to a standard that skills in registries
 have.
 
 I checked `skills-oci` against the spec rather than trusting its README. The media types are
-the spec's, the archive is built deterministically (sorted entries, fixed mtime, 0644/0755), the
-lock file has the spec's fields. Compared with diderot, it has what diderot doesn't — symlinks
+the spec's. The archive is built the way [§4.3](https://github.com/ThomasVitale/agents-skills-oci-artifacts-spec/blob/98376c2a7e8d668dee9bf943d04d7a0214fd7097/README.md#43-layers) asks:
+
+> Implementations SHOULD use deterministic archive creation (fixed mtime, sorted entries) to
+> produce reproducible digests.
+
+`skills-oci` sorts the entries, fixes the mtime, and normalises modes to 0644/0755. The lock file
+has the spec's fields. Compared with diderot, it has what diderot doesn't — symlinks
 into `.claude`, `.codex`, `.cursor` and `.gemini`, a Claude Code `SessionStart` hook — and lacks
 git sources, semver ranges, catalogs and identity pinning.
 
@@ -90,10 +113,19 @@ sides, and it's why the test above carries that annotation.
 ## Where the signature lives, again
 
 The difference that matters to Sun is signing, and the request was to look at how the spec stores a
-signature. The spec's §8 is short:
+signature. The spec's [§8.1](https://github.com/ThomasVitale/agents-skills-oci-artifacts-spec/blob/98376c2a7e8d668dee9bf943d04d7a0214fd7097/README.md#81-signing-with-cosign-sigstore) is short:
 
 > After pushing a Skill Artifact, the publisher SHOULD sign it using Cosign. Cosign stores the
 > signature as a referrer to the skill manifest.
+>
+> Conforming implementations SHOULD support verifying Cosign signatures before extracting a skill
+> artifact. Implementations MAY allow users to configure trusted identities and OIDC issuers.
+
+The referrer is what the introduction of [§8](https://github.com/ThomasVitale/agents-skills-oci-artifacts-spec/blob/98376c2a7e8d668dee9bf943d04d7a0214fd7097/README.md#8-supply-chain-security) describes, the Referrers
+API of OCI Distribution Spec v1.1:
+
+> This is the standard mechanism for attaching signatures, SBOMs, and attestations to any OCI
+> Artifact without modifying the artifact itself.
 
 So the spec signs the **manifest** digest and keeps the signature beside the artifact, found
 through the referrers API. diderot signs the **content** digest and carries the bundle inside the
@@ -112,10 +144,21 @@ Sun's second correction was about the `.sig` tags themselves: *doesn't the spec 
 registry supports the referrers API? No need for the `.sig` trick, since we only read.* Half
 right, and the half that wasn't is worth keeping. The `.sig` tag is nowhere in the spec, it's
 cosign's older convention, so it can go: an artifact signed that way reads as unsigned. But the
-spec does mention a fallback in its §10, the referrers tag schema `sha256-<digest>`, and reading
-it is one GET. The race the distribution spec warns about is a writer's problem, and a reader has
-none of it. One more thing turned up there: the spec's §10 table says ghcr.io supports the
-referrers API. Part eight measured the opposite on digests that had no referrers and left the
+spec does mention a fallback, in [§10](https://github.com/ThomasVitale/agents-skills-oci-artifacts-spec/blob/98376c2a7e8d668dee9bf943d04d7a0214fd7097/README.md#10-registry-compatibility):
+
+> For registries that do not yet implement the Referrers API, OCI Distribution Spec v1.1 defines a
+> fallback tag mechanism: the client maintains a tag of the form `sha256-<digest>` that mirrors the
+> Referrers API response. ORAS and Cosign both implement this fallback transparently.
+
+Reading that tag is one GET. The race the distribution spec warns about is a writer's problem, and
+a reader has none of it. One more thing turned up in the same section, in its table of registries
+"known to support the required features":
+
+| Registry | Custom Artifact Types | Referrers API |
+|---|---|---|
+| GitHub Container Registry (ghcr.io) | Yes | Yes |
+
+Part eight measured the opposite on digests that had no referrers and left the
 question unproven. It is still open, and it now has a reason to be settled.
 
 ## The plan
@@ -326,10 +369,22 @@ its place in "Next" without force-pushing someone else's branch.
 ## What this leaves open
 
 **The spec proposal**, step two of the plan. It needs a canonical content digest that isn't
-diderot's own `diderot-content-v1`, and it should argue from the spec itself. Its design goal 3
-says the OCI packaging must be invisible once extracted, while its goal 4 signs that packaging, so
-a skill on disk can no longer be checked. The proposal is not to replace cosign but to allow a
-content signature next to it.
+diderot's own `diderot-content-v1`, and it should argue from the spec itself. Its
+[design goals](https://github.com/ThomasVitale/agents-skills-oci-artifacts-spec/blob/98376c2a7e8d668dee9bf943d04d7a0214fd7097/README.md#12-design-goals) give the argument. Goal 3:
+
+> **Transparent packaging.** Once extracted, the resulting directory structure MUST be
+> indistinguishable from a skill directory created manually according to the Agent Skills
+> Specification. The OCI packaging layer is invisible to the consuming agent.
+
+Goal 4:
+
+> **Signable and attestable.** It MUST be possible to sign a skill artifact and attach provenance
+> or evaluation attestations using standard OCI mechanisms (Referrers API, Cosign) without
+> modifying the artifact itself.
+
+§8.1 signs the manifest, which is exactly the packaging that goal 3 makes disappear: once a skill is
+extracted, there is nothing left for that signature to check. The proposal is not to replace cosign
+but to allow a content signature next to it.
 
 **Reading the spec's signatures**, step three, is [#92](https://github.com/sunix/diderot/issues/92).
 It starts with a measurement rather than code: sign a `skills-oci` artifact with current cosign and
