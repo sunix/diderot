@@ -5,7 +5,7 @@ and the implementation work — kept here for new contributors, or anyone curiou
 together. Written in a blog-ish style rather than as formal docs, split into one post per
 chapter so each stays a readable size. Updated on request as the work progresses.*
 
-*Last updated: 2026-12-26.*
+*Last updated: 2026-12-31.*
 
 ## Posts
 
@@ -145,3 +145,8 @@ chapter so each stays a readable size. Updated on request as the work progresses
     for real. Why the smallest Sigstore sigstore-java's signer accepts is five servers, not two, a
     log whose first entry can't be serialized, keys Go won't parse without their curve, and staging
     kept as a daily canary.
+22. [A ceiling for the box](doc/making-of/22-a-ceiling-for-the-box.md) — a skill's layer is
+    unpacked before any signature is checked, and a 299 KB layer wrote 300 MiB. diderot now adds up
+    the sizes the tar headers declare and refuses a layer past 256 MiB or 10,000 entries, before
+    writing the entry that goes over; a refused pull leaves nothing in the cache. The numbers come
+    from measuring real skills, one of which weighs 62 MB.
