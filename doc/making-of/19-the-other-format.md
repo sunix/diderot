@@ -21,6 +21,10 @@ diderot add oci://localhost:5000/skills/my-skill --version 1.0.0 --no-pin-signer
 error: Skill 'my-skill': no SKILL.md in registry.example.com/skills/my-skill:latest
 ```
 
+That error is the one #88 quotes, with a placeholder registry and `latest`. Against the three
+lines above, 0.9.0 builds the same message from the reference and the version:
+`localhost:5000/skills/my-skill:1.0.0`.
+
 The artifact holds a valid skill. The tarball inside it is laid out the way diderot's is, one
 top-level directory with a `SKILL.md`. Only the wrapping differs, and diderot didn't recognise the
 wrapping. Success is the same three lines ending on `added my-skill`, and then `install` and
@@ -73,7 +77,7 @@ is a second implementation, in Go. A code search for the artifact type turned up
 SDK, epos, harbor-mcp. Which makes it the closest thing to a standard that skills in registries
 have.
 
-Claude checked `skills-oci` against the spec rather than trusting its README. The media types are
+I checked `skills-oci` against the spec rather than trusting its README. The media types are
 the spec's, the archive is built deterministically (sorted entries, fixed mtime, 0644/0755), the
 lock file has the spec's fields. Compared with diderot, it has what diderot doesn't — symlinks
 into `.claude`, `.codex`, `.cursor` and `.gemini`, a Claude Code `SessionStart` hook — and lacks
@@ -96,8 +100,8 @@ through the referrers API. diderot signs the **content** digest and carries the 
 artifact, in a manifest annotation. To diderot a skill signed the spec's way is unsigned, which is
 why Valentin's reproduction needs `--no-pin-signer`.
 
-Claude laid out the two models side by side and was about to propose the referrers lookup, with a
-fallback to cosign's `.sig` tags, when Sun stopped it: *we've already had a discussion about
+I laid out the two models side by side and was about to propose the referrers lookup, with a
+fallback to cosign's `.sig` tags, when Sun stopped me: *we've already had a discussion about
 referrers, I think; look in the earlier making-of.* We had, in [part eight](08-storing-a-signature.md).
 diderot started with exactly the spec's model, ran into ghcr.io answering `404` on the referrers
 endpoint, and then dropped the whole machinery when a review question showed it was the price of
@@ -128,6 +132,10 @@ ignore it. Three steps:
    fallback tag, no `.sig`. diderot keeps signing its own way.
 
 ## What #90 changes
+
+This section and the two after it show #90 as Valentin first wrote it, on top of diderot 0.9.0.
+`pullAgentSkill` and the calls to `ArchiveUtils` are gone since the rebase onto #94:
+[the last section](#one-extractor-for-both-formats) shows what ships.
 
 Start with `OrasClient.cachedPull`. The ORAS SDK only extracts layers annotated
 `io.deis.oras.content.unpack: "true"`. diderot's own pushes have it. The spec's don't, so the SDK
@@ -183,7 +191,7 @@ if (!digest.equals(actual)) {
 ## What the review checked, and what held
 
 Valentin's description claims the extraction keeps the SDK's path-traversal and symlink checks.
-That claim is the one that matters for someone else's tarball, so Claude read it in the SDK's
+That claim is the one that matters for someone else's tarball, so I read it in the SDK's
 sources instead of taking it. `ArchiveUtils.untar` checks every entry before it writes:
 
 ```java
@@ -337,7 +345,7 @@ Docker here. Supporting both is a small change for another PR.
 
 ## What Copilot saw, and the review didn't
 
-A few hours later Copilot reviewed #90 too, with three comments. The first one reverses a
+A quarter of an hour later Copilot reviewed #90 too, with three comments. The first one reverses a
 conclusion above. "So the claim holds," the review said, after reading the SDK's
 `ensureSafeEntry` and `ensureSafeSymlinkTarget`. It doesn't. `a -> ..`, `b -> a/..`, then
 `b/payload`: each name normalizes to a path inside, but on disk `b` goes through `a`, and `payload`
@@ -533,6 +541,61 @@ through the same extractor. Then the whole build, the Agent Skills tests include
 $ ./mvnw verify
 [INFO] Tests run: 12, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 2.356 s -- in org.sunix.diderot.oci.OciRoundTripTest
 [INFO] Tests run: 151, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+```
+
+### What a second review of the rebase caught
+
+Sun had another Claude session review the rebased branch. It found no blocking bug, and its
+comments were about what the rebase had made stale.
+
+The first was a test. `pullingAnAgentSkillLeavesNothingInTheTempDirectory` looked for `oras*.tar`
+files in `java.io.tmpdir`, the SDK's leak. Since the rebase, nothing in this path creates those any
+more: `extractLayer` downloads `layer-*.tar.gz` into the cache slot and deletes it in a `finally`.
+The test kept passing, and would have kept passing if the `finally` went away. So it now looks
+where a leak would land:
+
+```java
+try (var slot = Files.list(cache.resolve(digest.replace(':', '-')))) {
+    assertEquals(List.of("content"), slot.map(p -> p.getFileName().toString()).toList(),
+            "the downloaded layer is gone from the cache slot");
+}
+```
+
+To check it guards something, I commented out `Files.deleteIfExists(blob)` in `extractLayer` and
+ran it:
+
+```console
+[ERROR]   OciRoundTripTest.pullingAnAgentSkillLeavesNothingInTheTempDirectory:212 the downloaded layer is gone from the cache slot ==> expected: <[content]> but was: <[layer-10835971042057441509.tar.gz, content]>
+```
+
+The line went back, and the test is green again.
+
+The second was a limit. An image index still goes to the SDK's `pullArtifact`, which walks it but
+stores the spec's layer as a file, since it has no unpack annotation. From the code, that should
+end in `no SKILL.md`. A test now pins it: an Agent Skills manifest wrapped in an index written by
+hand, and `cachedPull` on the index throws `NotASkillException` and caches nothing. The README says
+so in one sentence. Making it work means teaching `skillLayers` to walk an index, which is for
+another pull request.
+
+Three passages above had gone stale too. *What this leaves open* lists the SDK's temp files for
+diderot's own format. Pulls no longer go through `pullArtifact` since #94, and the SDK diderot now
+uses, 0.10.0, deletes its temporary archive in a `finally` on pull anyway. Push is another matter:
+reading `OCI.pushLayer`, it deletes the compressed archive but not the intermediate `.tar` built
+before it, so that item stays open upstream, for push only. The same section's port mapping item
+predates #107. The registry tests now start `registry:2` through Testcontainers, which picks the
+port itself, so there is no `-p` left to argue about. Whether podman works with that is untested
+here. And the *Proof* section says the branch merged `main` rather than rebasing, to avoid
+force-pushing someone else's branch. This time, Sun asked for the rebase. Valentin's branch allows
+maintainer edits, and the push went with a lease on the commit it replaced, `fb8d74c`, so it would
+have been refused if Valentin had pushed in between.
+
+Then the whole build again:
+
+```console
+$ ./mvnw verify
+[INFO] Tests run: 13, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 2.659 s -- in org.sunix.diderot.oci.OciRoundTripTest
+[INFO] Tests run: 152, Failures: 0, Errors: 0, Skipped: 0
 [INFO] BUILD SUCCESS
 ```
 
