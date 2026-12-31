@@ -176,22 +176,87 @@ ignore it. Three steps:
 
 ## What #90 changes
 
-This section and the two after it show #90 as Valentin first wrote it, on top of diderot 0.9.0.
-`pullAgentSkill` and the calls to `ArchiveUtils` are gone since the rebase onto #94:
-[the last section](#one-extractor-for-both-formats) shows what ships.
+A skill in a registry travels like a parcel: a packing list, the *manifest*, and one box, the
+*layer*, a `.tar.gz` of the skill's directory. diderot used to hand the whole parcel to the ORAS
+library and let it unpack. The library only opens a box that carries a sticker, the annotation
+`io.deis.oras.content.unpack: "true"`. diderot puts that sticker on its own boxes. `skills-oci`
+doesn't, and nothing in the spec asks it to. So the library stored the box closed, as a file named
+`my-skill.tar.gz`. diderot then looked for a `SKILL.md`, found a parcel instead of a skill, and
+gave up with #88's error.
 
-Start with `OrasClient.cachedPull`. The ORAS SDK only extracts layers annotated
-`io.deis.oras.content.unpack: "true"`. diderot's own pushes have it. The spec's don't, so the SDK
-stored `my-skill.tar.gz` as a file and the `SKILL.md` check failed. #90 reads the manifest first
-and takes another road for that one artifact type:
+One more piece of machinery explains the rest. diderot keeps every artifact it pulls in a cache
+folder named after the artifact's *digest*, a fingerprint of its content. Same fingerprint, same
+content, so diderot never downloads it twice. That rule is what makes the second and third changes
+necessary.
+
+#90 does three things, and each is told below the same way: what it is for, what changed, and the
+test that proves it. The code shown is the code that ships, after the rebase onto #94. For each
+proof, I removed that one change, ran its test to watch it fail, and put the change back.
+
+The sections after this one, up to *Proof*, go back to the review of #90's first version. That
+version opened the box through a `pullAgentSkill` method of its own, with the SDK's `ArchiveUtils`.
+That code is gone now, and [the last section](#one-extractor-for-both-formats) tells why.
+
+### 1. Opening the other kind of box
+
+**The goal.** Valentin's three commands from #88 end on `added my-skill` instead of
+`no SKILL.md`.
+
+**What changed.** Before deciding who unpacks, diderot reads the packing list. `skillLayers` in
+`OrasClient.java` decides which boxes diderot opens itself, and it now knows the spec's artifact
+type:
 
 ```java
-Manifest manifest = registry.getManifest(containerRef);
 if (AGENT_SKILLS_ARTIFACT_TYPE.equals(manifest.getArtifactTypeAsString())) {
-    pullAgentSkill(registry, containerRef, manifest, pulling);
-} else {
-    registry.pullArtifact(containerRef, pulling, true);
+    List<Layer> content = all.stream()
+            .filter(layer -> AGENT_SKILLS_CONTENT_MEDIA_TYPE.equals(layer.getMediaType()))
+            .toList();
+    if (content.size() != 1) {
+        throw new IOException("Expected one " + AGENT_SKILLS_CONTENT_MEDIA_TYPE + " layer in " + ref
+                + ", found " + content.size());
+    }
+    return content;
 }
+```
+
+In plain words: if the packing list says "Agent Skills", take the one box the spec allows
+([§4.3](https://github.com/ThomasVitale/agents-skills-oci-artifacts-spec/blob/98376c2a7e8d668dee9bf943d04d7a0214fd7097/README.md#43-layers):
+"A Skill Artifact MUST contain exactly one content layer"), and refuse the parcel if there are zero
+or two. diderot opens that box itself, with no sticker needed, the same way it opens its own boxes.
+
+**The proof.** The test from [the goal](#the-goal) writes the parcel by hand, the way `skills-oci`
+does, then runs a whole `update`, `install` and `status`:
+
+```java
+String pushedDigest = pushAgentSkillsArtifact(repository, "1.0.0", tarGz(skillDir));
+...
+LockFile lock = workspace.update();
+assertEquals(pushedDigest, lock.skills.get(0).resolved);
+...
+workspace.install(null);
+assertEquals("---\nname: my-skill\n---\nFrom skills-oci.\n",
+        Files.readString(installed.resolve("SKILL.md")));
+```
+
+With those lines removed from `skillLayers`, it fails on #88's own error:
+
+```console
+[ERROR]   OciRoundTripTest.pullsASkillPublishedInTheAgentSkillsFormat:175 » IO Skill 'my-skill': no SKILL.md in localhost:32795/skills/my-skill:1.0.0
+```
+
+### 2. A refusal that doesn't stick
+
+**The goal.** When an artifact holds no `SKILL.md`, diderot refuses it, and remembers nothing
+about it. #88 mentioned this only in passing, but it matters. diderot 0.9.0 put whatever it pulled
+into the cache first and checked for `SKILL.md` afterwards. A refused artifact therefore stayed in
+the cache under its fingerprint. That fingerprint never changes, so diderot never downloaded it
+again, and every later run was served the same refusal, even by a newer diderot that could read
+it. The only way out was to find `~/.cache/diderot/oci` and delete it.
+
+**What changed.** A pull is unpacked into a temporary `pulling` folder first, and only moved into
+the cache once it is known to be a skill:
+
+```java
 if (!holdsSkill(pulling)) {
     deleteRecursively(pulling);
     throw new NotASkillException("no SKILL.md in " + ref);
@@ -199,12 +264,34 @@ if (!holdsSkill(pulling)) {
 Files.move(pulling, content, StandardCopyOption.ATOMIC_MOVE);
 ```
 
-Look at the last check before the move. It fixes something the issue only mentioned in passing: a
-pull with no `SKILL.md` used to be cached anyway, under its digest. A digest-addressed slot is
-never pulled again, so every later run got the same refusal until someone found
-`~/.cache/diderot/oci` and deleted it. Now nothing without a `SKILL.md` reaches the cache.
+**The proof.** `updateRefusesAnArtifactWithoutSkillMd` pushes a directory with only a `README.md`
+and already checked the refusal. It now also checks that nothing was cached:
 
-The lines just above, at the top of `cachedPull`, handle the users who already hit #88:
+```java
+var e = assertThrows(Exception.class, workspace::update);
+assertTrue(e.getMessage().contains("SKILL.md"));
+try (var slots = Files.list(tmp.resolve("oci-cache-2"))) {
+    assertTrue(slots.noneMatch(slot -> Files.exists(slot.resolve("content"))),
+            "an artifact refused for having no SKILL.md is not cached, "
+                    + "or every later run would be served the same refusal");
+}
+```
+
+To get the red run, I put back 0.9.0's order, moving into the cache first and checking afterwards.
+The refusal still happens, but it leaves a cached copy behind:
+
+```console
+[ERROR]   OciRoundTripTest.updateRefusesAnArtifactWithoutSkillMd:135 an artifact refused for having no SKILL.md is not cached, or every later run would be served the same refusal ==> expected: <true> but was: <false>
+```
+
+### 3. Cleaning up after 0.9.0
+
+**The goal.** Anyone who tried a skill in this format with 0.9.0 already has the closed box in
+their cache, under the artifact's fingerprint. After upgrading, that same command should just work.
+
+**What changed.** Change 2 keeps new bad entries out of the cache. This one deals with the bad
+entry that is already there. At the top of `cachedPull`, a cached folder without a `SKILL.md` is
+deleted, so the artifact is pulled again:
 
 ```java
 if (Files.isDirectory(content) && !holdsSkill(content)) {
@@ -213,23 +300,40 @@ if (Files.isDirectory(content) && !holdsSkill(content)) {
 }
 ```
 
-Without it, 0.9.0's cached tarball would be served from the slot and locked as the skill's content,
-with no error at all. The test starts from exactly that slot, which is why its assertion message
-talks about "the tarball an older diderot cached".
-
-`pullAgentSkill` itself downloads the one content layer and checks it against the digest in the
-manifest before anything is extracted. A layer swapped in the registry fails there:
+**The proof.** The same test as change 1 doesn't start from an empty cache. Before running
+`update`, it plants exactly what 0.9.0 left behind:
 
 ```java
-registry.fetchBlob(ref.withDigest(digest), blob);
-String actual = SupportedAlgorithm.fromDigest(digest).digest(blob);
-if (!digest.equals(actual)) {
-    throw new IOException("Layer digest mismatch in " + ref + ": expected " + digest
-            + ", got " + actual);
-}
+// The slot diderot 0.9.0 cached for this artifact, holding the unextracted tarball
+Path staleSlot = tmp.resolve("oci-cache-as").resolve(pushedDigest.replace(':', '-'))
+        .resolve("content");
+Files.createDirectories(staleSlot);
+Files.write(staleSlot.resolve("my-skill.tar.gz"), tarGz(skillDir));
+...
+assertEquals(sourceTreeDigest, lock.skills.get(0).digest,
+        "the locked content is the published directory, not the tarball an older diderot cached");
 ```
 
-`push` didn't change. diderot reads the spec's format and still writes its own.
+Without the clean-up, nothing fails loudly, and that is the danger. diderot serves the cached
+folder and locks a fingerprint of the closed box instead of the skill:
+
+```console
+[ERROR]   OciRoundTripTest.pullsASkillPublishedInTheAgentSkillsFormat:177 the locked content is the published directory, not the tarball an older diderot cached ==> expected: <tree:376a69ab5a894caf6dfbb3c7459057fb3ebee74f> but was: <tree:282ef1e60cf1b8a287729110fa62be8b630f89ee>
+```
+
+With all three changes back in place, both tests pass:
+
+```console
+$ ./mvnw test -Dtest='OciRoundTripTest#pullsASkillPublishedInTheAgentSkillsFormat+updateRefusesAnArtifactWithoutSkillMd'
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+```
+
+### What doesn't change
+
+`push` writes diderot's own format, as before. diderot reads the spec's format but doesn't write
+it. It doesn't verify the spec's cosign signatures yet either, which is why Valentin's commands
+need `--no-pin-signer`. That is [#92](https://github.com/sunix/diderot/issues/92).
 
 ## What the review checked, and what held
 
