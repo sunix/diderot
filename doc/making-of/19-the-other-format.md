@@ -609,7 +609,8 @@ Goal 4:
 > or evaluation attestations using standard OCI mechanisms (Referrers API, Cosign) without
 > modifying the artifact itself.
 
-§8.1 signs the manifest, which is exactly the packaging that goal 3 makes disappear: once a skill is
+The spec's signing section, [§8.1 "Signing with Cosign (Sigstore)"](https://github.com/ThomasVitale/agents-skills-oci-artifacts-spec/blob/98376c2a7e8d668dee9bf943d04d7a0214fd7097/README.md#81-signing-with-cosign-sigstore), quoted
+[above](#where-the-signature-lives-again), signs the manifest. That is exactly the packaging goal 3 makes disappear: once a skill is
 extracted, there is nothing left for that signature to check. The proposal is not to replace cosign
 but to allow a content signature next to it.
 
