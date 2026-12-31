@@ -188,6 +188,9 @@ class OciRoundTripTest {
     /**
      * The SDK's {@code uncompressuntar} decompresses into a {@code oras*.tar} temp file it never
      * deletes: one left behind in the temp directory per pull, for as long as the machine lives.
+     * diderot now downloads the layer as {@code layer-*.tar.gz} next to the content it extracts, so
+     * the cache slot is where a leak would show: after a pull it holds {@code content} and nothing
+     * else.
      */
     @Test
     void pullingAnAgentSkillLeavesNothingInTheTempDirectory() throws Exception {
@@ -196,13 +199,19 @@ class OciRoundTripTest {
         Files.writeString(skillDir.resolve("SKILL.md"), "---\nname: no-leak\n---\n");
         String repository = registryHostPort + "/skills/no-leak";
         pushAgentSkillsArtifact(repository, "1.0.0", tarGz(skillDir));
-        OrasClient oras = new OrasClient(tmp.resolve("oci-cache-no-leak"));
+        Path cache = tmp.resolve("oci-cache-no-leak");
+        OrasClient oras = new OrasClient(cache);
+        String digest = oras.resolveDigest(repository + ":1.0.0");
 
         List<String> before = orasTempTars();
-        oras.cachedPull(repository, oras.resolveDigest(repository + ":1.0.0"));
+        oras.cachedPull(repository, digest);
 
         List<String> leftBehind = orasTempTars().stream().filter(n -> !before.contains(n)).toList();
         assertEquals(List.of(), leftBehind, "a pull leaves no decompressed tar in java.io.tmpdir");
+        try (var slot = Files.list(cache.resolve(digest.replace(':', '-')))) {
+            assertEquals(List.of("content"), slot.map(p -> p.getFileName().toString()).toList(),
+                    "the downloaded layer is gone from the cache slot");
+        }
     }
 
     /**
@@ -275,6 +284,30 @@ class OciRoundTripTest {
             assertTrue(found.noneMatch(p -> p.getFileName().toString().equals("payload")),
                     "nothing was written through the links");
         }
+    }
+
+    /**
+     * A known limit, not a feature: an index is handed to the SDK's {@code pullArtifact}, which
+     * stores the spec's layer as a file because it carries no unpack annotation. The pull must end
+     * in the same refusal as any artifact without a {@code SKILL.md}, and cache nothing.
+     */
+    @Test
+    void anAgentSkillBehindAnImageIndexIsRefusedAsNotASkill() throws Exception {
+        Path skillDir = tmp.resolve("indexed-as-src/indexed-as");
+        Files.createDirectories(skillDir);
+        Files.writeString(skillDir.resolve("SKILL.md"), "---\nname: indexed-as\n---\n");
+        String repository = registryHostPort + "/skills/indexed-as";
+        String manifestDigest = pushAgentSkillsArtifact(repository, "manifest", tarGz(skillDir));
+        String indexDigest = pushIndexByHand(repository, "1.0.0", manifestDigest);
+        Path cache = tmp.resolve("oci-cache-indexed-as");
+        OrasClient oras = new OrasClient(cache);
+
+        var e = org.junit.jupiter.api.Assertions.assertThrows(OrasClient.NotASkillException.class,
+                () -> oras.cachedPull(repository, indexDigest));
+
+        assertTrue(e.getMessage().contains("no SKILL.md"), e.getMessage());
+        assertTrue(Files.notExists(cache.resolve(indexDigest.replace(':', '-')).resolve("content")),
+                "nothing was cached");
     }
 
     /**

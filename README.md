@@ -303,7 +303,8 @@ Artifactory, ECR, or a plain [`registry:2`](https://hub.docker.com/_/registry).
 `diderot` also pulls skills published in the Agent Skills format
 (`application/vnd.agentskills.skill.v1`, as `skills-oci push` writes them), so a registry
 that already holds those works without republishing. It only reads that format: `push`
-always writes diderot's own.
+always writes diderot's own. One limit for now: an Agent Skills artifact reached through an image
+index is refused with `no SKILL.md`; point diderot at the manifest itself.
 
 ### Declaring a skill without editing YAML
 
