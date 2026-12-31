@@ -31,6 +31,11 @@ import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
  *
  * <p>Regular files, directories and symlinks only. The executable bit is the one mode kept, which is
  * all the tree digest and the content digest look at.
+ *
+ * <p>And a ceiling, since the layer is extracted before any signer is checked: a few hundred bytes
+ * of gzip can announce gigabytes. Each entry's size is read from its header and added up before the
+ * entry is written, so the content never goes past {@link #MAX_BYTES}, and no more than
+ * {@link #MAX_ENTRIES} entries are created.
  */
 final class SkillArchive {
 
@@ -39,14 +44,34 @@ final class SkillArchive {
     private SkillArchive() {
     }
 
+    /** Four times the largest skill measured (62 MB, most of it a PowerPoint template). */
+    static final long MAX_BYTES = 256L * 1024 * 1024;
+
+    /** Fifty times the most files measured in one skill (187). */
+    static final int MAX_ENTRIES = 10_000;
+
     /** Extracts the uncompressed tar {@code in} into {@code dest}, an existing empty directory. */
     static void extract(InputStream in, Path dest) throws IOException {
+        extract(in, dest, MAX_BYTES, MAX_ENTRIES);
+    }
+
+    static void extract(InputStream in, Path dest, long maxBytes, int maxEntries) throws IOException {
         Path root = dest.toRealPath();
         List<Path> links = new ArrayList<>();
+        int entries = 0;
+        long bytes = 0;
         try (TarArchiveInputStream tar = new TarArchiveInputStream(in)) {
             TarArchiveEntry entry;
             while ((entry = tar.getNextEntry()) != null) {
                 String name = entry.getName();
+                if (++entries > maxEntries) {
+                    throw new IOException("entry " + name + " goes past the " + maxEntries + " entries a skill may hold");
+                }
+                // the tar stream yields exactly the size its header declares, so the sum bounds the disk
+                bytes += entry.getSize();
+                if (bytes > maxBytes) {
+                    throw new IOException("entry " + name + " takes the skill past " + size(maxBytes));
+                }
                 Path out = root.resolve(name).normalize();
                 if (!out.startsWith(root)) {
                     throw new IOException("entry " + name + " is outside the skill directory");
@@ -91,6 +116,11 @@ final class SkillArchive {
                 throw new IOException("symlink " + root.relativize(link) + " resolves outside the skill directory");
             }
         }
+    }
+
+    private static String size(long bytes) {
+        long mib = 1024 * 1024;
+        return bytes >= mib && bytes % mib == 0 ? bytes / mib + " MiB" : bytes + " bytes";
     }
 
     /** Creates {@code dir} and its parents below {@code root}, refusing to go through a symlink or a file. */

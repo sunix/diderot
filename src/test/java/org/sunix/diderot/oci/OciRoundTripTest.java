@@ -311,6 +311,37 @@ class OciRoundTripTest {
     }
 
     /**
+     * #109: a layer can be tiny and announce an entry bigger than any skill. The pull is refused
+     * with the artifact's name and the limit, and the cache slot is left empty, the half-extracted
+     * {@code pulling} folder included.
+     */
+    @Test
+    void refusesALayerThatWouldExpandPastTheSizeLimitAndLeavesTheSlotEmpty() throws Exception {
+        var entry = new TarArchiveEntry("bomb/SKILL.md");
+        entry.setSize(SkillArchive.MAX_BYTES + 1);
+        byte[] header = new byte[512];
+        entry.writeEntryHeader(header);
+        var gz = new ByteArrayOutputStream();
+        try (var out = new GZIPOutputStream(gz)) {
+            out.write(header);
+        }
+        String repository = registryHostPort + "/skills/bomb";
+        pushAgentSkillsArtifact(repository, "1.0.0", gz.toByteArray());
+        Path cache = tmp.resolve("oci-cache-bomb");
+        OrasClient oras = new OrasClient(cache);
+        String digest = oras.resolveDigest(repository + ":1.0.0");
+
+        var e = org.junit.jupiter.api.Assertions.assertThrows(IOException.class,
+                () -> oras.cachedPull(repository, digest));
+
+        assertTrue(e.getMessage().contains(repository) && e.getMessage().contains("256 MiB"), e.getMessage());
+        try (var slot = Files.list(cache.resolve(digest.replace(':', '-')))) {
+            assertEquals(List.of(), slot.map(p -> p.getFileName().toString()).toList(),
+                    "a refused pull leaves nothing in the cache slot");
+        }
+    }
+
+    /**
      * Copilot's second case on #90: a skill reached through an image index. {@code pullArtifact}
      * walks an index, {@code getManifest} refuses one, so reading the manifest first must not cost
      * that path.

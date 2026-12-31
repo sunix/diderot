@@ -113,6 +113,48 @@ class SkillArchiveTest {
     }
 
     /** Only {@code dest} may have been written to: its parent holds nothing else. */
+    /**
+     * A skill is text, scripts and a few assets: the largest seen, with a PowerPoint template, is
+     * 62 MB. An entry that would take the content past {@link SkillArchive#MAX_BYTES} is refused from
+     * its header, before a byte of it is read, so a small layer can't fill the disk. The archive here
+     * is that header alone: the bytes it announces never follow, and are never asked for.
+     */
+    @Test
+    void refusesAnEntryThatWouldPassTheDefaultSizeLimitFromItsHeader() throws Exception {
+        var entry = new TarArchiveEntry("bomb/zeros");
+        entry.setSize(SkillArchive.MAX_BYTES + 1);
+        byte[] header = new byte[512];
+        entry.writeEntryHeader(header);
+
+        var e = assertThrows(IOException.class,
+                () -> SkillArchive.extract(new ByteArrayInputStream(header), dest));
+
+        assertTrue(e.getMessage().contains("bomb/zeros") && e.getMessage().contains("256 MiB"), e.getMessage());
+        assertTrue(Files.notExists(dest.resolve("bomb/zeros")), "nothing of it was written");
+    }
+
+    @Test
+    void refusesTheEntryThatGoesPastTheSizeLimit() {
+        var e = assertThrows(IOException.class, () -> SkillArchive.extract(tar(
+                file("skill/a", "123456", 0644),
+                file("skill/b", "123456", 0644)), dest, 10, 100));
+
+        assertTrue(e.getMessage().contains("skill/b") && e.getMessage().contains("10 bytes"), e.getMessage());
+        assertTrue(Files.isRegularFile(dest.resolve("skill/a")), "what fits was written");
+        assertTrue(Files.notExists(dest.resolve("skill/b")), "the entry past the limit was not");
+    }
+
+    @Test
+    void refusesTheEntryPastTheEntryLimit() {
+        var e = assertThrows(IOException.class, () -> SkillArchive.extract(tar(
+                dir("skill/"),
+                file("skill/SKILL.md", "---\nname: skill\n---\n", 0644),
+                file("skill/extra", "x", 0644)), dest, 1000, 2));
+
+        assertTrue(e.getMessage().contains("skill/extra") && e.getMessage().contains("2 entries"), e.getMessage());
+        assertTrue(Files.notExists(dest.resolve("skill/extra")));
+    }
+
     private void assertNothingOutside() {
         try (var found = Files.list(dest.getParent())) {
             assertEquals(List.of(dest), found.toList());
