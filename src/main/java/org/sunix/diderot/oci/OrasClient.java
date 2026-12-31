@@ -102,19 +102,28 @@ public class OrasClient {
             String ref = repository + "@" + digest;
             Registry registry = registryFor(ref);
             ContainerRef containerRef = ContainerRef.parse(ref);
-            List<Layer> layers = skillLayers(registry, containerRef);
-            if (layers == null) {
-                registry.pullArtifact(containerRef, pulling, true);
-            } else {
-                for (Layer layer : layers) {
-                    extractLayer(registry, containerRef, layer, pulling);
+            try {
+                List<Layer> layers = skillLayers(registry, containerRef);
+                if (layers == null) {
+                    registry.pullArtifact(containerRef, pulling, true);
+                } else {
+                    for (Layer layer : layers) {
+                        extractLayer(registry, containerRef, layer, pulling);
+                    }
                 }
+                if (!holdsSkill(pulling)) {
+                    throw new NotASkillException("no SKILL.md in " + ref);
+                }
+                Files.move(pulling, content, StandardCopyOption.ATOMIC_MOVE);
+            } catch (IOException | RuntimeException e) {
+                // a refused pull may have written up to the size limit: don't keep it until the next pull
+                try {
+                    deleteRecursively(pulling);
+                } catch (IOException cleanup) {
+                    e.addSuppressed(cleanup);
+                }
+                throw e;
             }
-            if (!holdsSkill(pulling)) {
-                deleteRecursively(pulling);
-                throw new NotASkillException("no SKILL.md in " + ref);
-            }
-            Files.move(pulling, content, StandardCopyOption.ATOMIC_MOVE);
         }
         return contentRoot(content);
     }
