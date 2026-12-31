@@ -193,9 +193,13 @@ necessary.
 test that proves it. The code shown is the code that ships, after the rebase onto #94. For each
 proof, I removed that one change, ran its test to watch it fail, and put the change back.
 
-The sections after this one, up to *Proof*, go back to the review of #90's first version. That
-version opened the box through a `pullAgentSkill` method of its own, with the SDK's `ArchiveUtils`.
-That code is gone now, and [the last section](#one-extractor-for-both-formats) tells why.
+Those three changes are Valentin's. The review that followed, mine and then Copilot's, fixed four
+more things on the branch. They are told the same way in
+[My review of #90](#my-review-of-90-one-claim-checked-two-fixes) and
+[What Copilot saw](#what-copilot-saw-and-the-review-didnt). That
+first version opened the box through a `pullAgentSkill` method of its own, with the SDK's
+`ArchiveUtils`. That code is gone now, and [the last section](#one-extractor-for-both-formats) tells
+why.
 
 ### 1. Opening the other kind of box
 
@@ -423,11 +427,19 @@ $ ./mvnw test -Dtest='OciRoundTripTest#pullsASkillPublishedInTheAgentSkillsForma
 it. It doesn't verify the spec's cosign signatures yet either, which is why Valentin's commands
 need `--no-pin-signer`. That is [#92](https://github.com/sunix/diderot/issues/92).
 
-## What the review checked, and what held
+## My review of #90: one claim checked, two fixes
 
-Valentin's description claims the extraction keeps the SDK's path-traversal and symlink checks.
-That claim is the one that matters for someone else's tarball, so I read it in the SDK's
-sources instead of taking it. `ArchiveUtils.untar` checks every entry before it writes:
+The three changes above are Valentin's pull request. Sun asked me to review it before merging. This
+section and [What Copilot saw](#what-copilot-saw-and-the-review-didnt) tell what came out of that review: what I checked, and what I fixed on
+Valentin's branch. The fixes are told the same way as the three changes above. The code shown
+here is the branch's code at that time, on top of 0.9.0. It was replaced later by #94's
+equivalent, and each fix ends with a line saying where that happened.
+
+#90 unpacks a box that anyone able to push to the registry could have packed, and it does so
+before any signature is checked. So one claim in Valentin's description matters more than the
+others: that the unpacking keeps the ORAS library's protections against an archive writing outside
+its folder. I read the library's code rather than take the claim on trust. `ArchiveUtils.untar`
+checks every entry before it writes it:
 
 ```java
 static void ensureSafeEntry(ArchiveEntry entry, Path target) throws IOException {
@@ -440,51 +452,40 @@ static void ensureSafeEntry(ArchiveEntry entry, Path target) throws IOException 
 }
 ```
 
-and does the same for a symlink's target before creating it (`ensureSafeSymlinkTarget`). So the
-claim holds. Reading it also showed two things the claim doesn't cover.
+It does the same for a symlink's target before creating it (`ensureSafeSymlinkTarget`). I
+concluded the claim held. It didn't, as Copilot showed a quarter of an hour later (next section).
+But reading that code turned up two other problems.
 
-## A tarball left behind on every pull
+### Fix 1: a tarball left behind on every pull
 
-The PR called `ArchiveUtils.uncompressuntar(blob, dest, Const.DEFAULT_BLOB_DIR_MEDIA_TYPE)`. Two
-things in that call needed a second look. The media type is the standard OCI one, not the
-layer's, because the SDK picks its decompressor by media type and rejects the Agent Skills one.
-And `uncompressuntar` doesn't stream: it decompresses into a temp file, then untars that file.
+**The goal.** Pulling a skill leaves nothing behind on the machine.
+
+**What I found.** To unpack, the PR called
+`ArchiveUtils.uncompressuntar(blob, dest, Const.DEFAULT_BLOB_DIR_MEDIA_TYPE)`. That method
+doesn't stream: it decompresses the `.tar.gz` into a temporary `.tar` file, then unpacks that file.
 
 ```java
 LocalPath tar = uncompress(Files.newInputStream(path), mediaType);
 untar(tar.getPath(), target);
 ```
 
-`uncompress` creates the file with `Files.createTempFile("oras", ".tar")`, and nothing deletes it.
-The first run of the OCI tests on the branch, seven tests, left this in `/tmp`:
+`uncompress` creates the file with `Files.createTempFile("oras", ".tar")`, and nothing ever deletes
+it. One file is left in `/tmp` per pull, for as long as the machine runs. The first run of the OCI
+tests on the branch, seven tests, left this behind:
 
 ```console
 $ ls /tmp/oras*.tar | wc -l
 22
 ```
 
-Counting test by test settled where they came from: the Agent Skills test added one, the
-round trip of diderot's own format added two. The second number is the SDK's own push and pull,
-not this PR, and it's left for later. The first is the new code, and a test can catch it.
+Counting test by test settled where they came from. The Agent Skills test added one file, the
+round trip of diderot's own format added two. Those two come from the library's own push and pull,
+not from this PR, and were left for later. The one from the new code is a bug a test can catch.
 
-The test compares the temp directory before and after one pull, keeping only what the pull added
-so the failure names the file:
-
-```java
-List<String> before = orasTempTars();
-oras.cachedPull(repository, oras.resolveDigest(repository + ":1.0.0"));
-
-List<String> leftBehind = orasTempTars().stream().filter(n -> !before.contains(n)).toList();
-assertEquals(List.of(), leftBehind, "a pull leaves no decompressed tar in java.io.tmpdir");
-```
-
-```console
-[ERROR]   OciRoundTripTest.pullingAnAgentSkillLeavesNothingInTheTempDirectory:225 a pull leaves no decompressed tar in java.io.tmpdir ==> expected: <[]> but was: <[oras14482691261973899098.tar]>
-```
-
-The SDK has a public `untar(InputStream, Path)`, and the checks above live there. A
-`GZIPInputStream` over the downloaded blob feeds it directly. No temp file, and no media type to
-rename, since the decompressor is no longer chosen by name:
+**What changed.** The library also has an `untar` that reads from a stream, with the same checks.
+Feeding it a `GZIPInputStream` over the downloaded blob decompresses on the fly, so there's no
+temporary file. There's also no need to pass the standard OCI media type in place of the layer's,
+since nothing picks the decompressor by name any more:
 
 ```java
 try (InputStream tar = new GZIPInputStream(Files.newInputStream(blob))) {
@@ -492,41 +493,54 @@ try (InputStream tar = new GZIPInputStream(Files.newInputStream(blob))) {
 }
 ```
 
-## A refusal that didn't say why
+**The proof.** The test `pullingAnAgentSkillLeavesNothingInTheTempDirectory`, as it was written
+then, lists the `oras*.tar` files in the temp directory before and after one pull. It keeps only
+the ones the pull added, so a failure names the file:
 
-The second thing is the message. Every diderot command ends the same way when something throws:
+```java
+@Test
+void pullingAnAgentSkillLeavesNothingInTheTempDirectory() throws Exception {
+    // ... a skill with a SKILL.md, pushed in the Agent Skills format
+    List<String> before = orasTempTars();
+    oras.cachedPull(repository, oras.resolveDigest(repository + ":1.0.0"));
+
+    List<String> leftBehind = orasTempTars().stream().filter(n -> !before.contains(n)).toList();
+    assertEquals(List.of(), leftBehind, "a pull leaves no decompressed tar in java.io.tmpdir");
+}
+```
+
+On the PR's code, the pull leaves one file:
+
+```console
+[ERROR]   OciRoundTripTest.pullingAnAgentSkillLeavesNothingInTheTempDirectory:225 a pull leaves no decompressed tar in java.io.tmpdir ==> expected: <[]> but was: <[oras14482691261973899098.tar]>
+```
+
+With the stream, the list is empty. The test passed in the run of the whole class shown under
+fix 2, nine tests.
+
+**Today.** #94's `extractLayer` streams too, and downloads the blob into the cache folder rather
+than `/tmp`. So the test now checks that folder as well (see the last section).
+
+### Fix 2: a refusal that didn't say why
+
+**The goal.** When diderot refuses a hostile archive, the user reads why, and which artifact it
+was.
+
+**What I found.** Every diderot command ends the same way when something throws. It prints the
+exception's message and nothing else:
 
 ```java
 } catch (Exception e) {
     spec.commandLine().getErr().println("error: " + e.getMessage());
 ```
 
-and `untar` wraps everything, a path-traversal refusal included, in
+`untar` wraps every problem, a path-traversal refusal included, in
 `OrasException("Failed to extract tar.gz file", e)`. So a hostile archive was refused, which is the
-part that matters, and the user read `error: Failed to extract tar.gz file`. The reason, and which
-artifact it was, sat in a cause nobody prints.
+part that matters, but the user read `error: Failed to extract tar.gz file`. The reason, and the
+artifact's name, sat in an exception nobody prints.
 
-The test builds that archive. It has a valid `SKILL.md` and one entry that climbs two levels out of
-the skill directory:
-
-```java
-pushAgentSkillsArtifact(repository, "1.0.0", tarGz(Map.of(
-        "escape/SKILL.md", "---\nname: escape\n---\n",
-        "escape/../../escaped.txt", "written outside the cache slot\n")));
-…
-assertTrue(e.getMessage().contains("outside"), "the refusal says why: " + e.getMessage());
-assertTrue(e.getMessage().contains(repository), "and names the artifact: " + e.getMessage());
-```
-
-It also checks that `escaped.txt` exists nowhere and that nothing was cached. Those two assertions
-pass before the fix as well: the SDK already refused the entry. They are there to keep the claim
-from the PR's description true. What fails before the fix is the message:
-
-```console
-[ERROR]   OciRoundTripTest.refusesAnAgentSkillsTarballThatEscapesItsDirectory:245 the refusal says why: Failed to extract tar.gz file ==> expected: <true> but was: <false>
-```
-
-The fix unwraps the SDK's exception where the artifact's name is still known:
+**What changed.** `OrasClient` unwraps the library's exception at the point where the artifact's
+name is still known:
 
 ```java
 } catch (OrasException e) {
@@ -536,13 +550,35 @@ The fix unwraps the SDK's exception where the artifact's name is still known:
 }
 ```
 
-so the user now reads `Refusing the content of <repository>@<digest>: Entry is outside of the target
-dir: …`.
+**The proof.** The test `refusesAnAgentSkillsTarballThatEscapesItsDirectory` publishes an archive
+with a valid `SKILL.md` and one entry that climbs two levels out of the skill's folder:
 
-## Proof
+```java
+@Test
+void refusesAnAgentSkillsTarballThatEscapesItsDirectory() throws Exception {
+    pushAgentSkillsArtifact(repository, "1.0.0", tarGz(Map.of(
+            "escape/SKILL.md", "---\nname: escape\n---\n",
+            "escape/../../escaped.txt", "written outside the cache slot\n")));
+    ...
+    var e = assertThrows(Exception.class, () -> oras.cachedPull(repository, digest));
 
-Back on the branch, with both fixes in, the PR's test from the top of this chapter and the two new
-ones run in the same class as the rest of the OCI round trips:
+    assertTrue(e.getMessage().contains("outside"), "the refusal says why: " + e.getMessage());   // red before the fix
+    assertTrue(e.getMessage().contains(repository), "and names the artifact: " + e.getMessage());
+    // ... escaped.txt exists nowhere, and nothing was cached
+}
+```
+
+The last two checks, that `escaped.txt` exists nowhere and that nothing was cached, passed before
+the fix too, because the library already refused the entry. They keep the description's claim
+true. What failed before the fix is the message:
+
+```console
+[ERROR]   OciRoundTripTest.refusesAnAgentSkillsTarballThatEscapesItsDirectory:245 the refusal says why: Failed to extract tar.gz file ==> expected: <true> but was: <false>
+```
+
+With the fix, the user reads `Refusing the content of <repository>@<digest>: Entry is outside of
+the target dir: …`, and both assertions on the message hold. With both fixes in, the whole class
+passed: Valentin's test, these two, and the OCI round trips that were already there.
 
 ```console
 $ ./mvnw test -Dtest=OciRoundTripTest
@@ -550,11 +586,10 @@ $ ./mvnw test -Dtest=OciRoundTripTest
 [INFO] BUILD SUCCESS
 ```
 
-`pullsASkillPublishedInTheAgentSkillsFormat` is the one that failed on `main` with the issue's own
-error. It now locks the published directory's tree digest, installs it, and gets a clean `status`.
-The two others were red a few minutes earlier on the PR's code, with the outputs shown above.
+**Today.** #94's `extractLayer` builds the same message, `Refusing the content of <ref>: <why>`,
+around its own extractor.
 
-The fix went onto Valentin's branch as its own commit, followed by a merge of `main`, not a
+The two fixes went onto Valentin's branch as their own commit, followed by a merge of `main`, not a
 rebase. #91 had rewritten the README's roadmap, and the merge let #88 move to "Done" and #92 take
 its place in "Next" without force-pushing someone else's branch.
 
@@ -592,37 +627,32 @@ Docker here. Supporting both is a small change for another PR.
 
 ## What Copilot saw, and the review didn't
 
-A quarter of an hour later Copilot reviewed #90 too, with three comments. The first one reverses a
-conclusion above. "So the claim holds," the review said, after reading the SDK's
-`ensureSafeEntry` and `ensureSafeSymlinkTarget`. It doesn't. `a -> ..`, `b -> a/..`, then
-`b/payload`: each name normalizes to a path inside, but on disk `b` goes through `a`, and `payload`
-lands above the extraction directory. The SDK checks names, the filesystem follows links. Checked
-against `main`, diderot's own format had the same hole, in 0.9.0 as released, so the fix went into
-its own pull request, [#94](https://github.com/sunix/diderot/pull/94), and its story is
+A quarter of an hour later Copilot reviewed #90 too, with three comments.
+
+The first one reverses my conclusion above. I had read the library's `ensureSafeEntry` and
+`ensureSafeSymlinkTarget` and decided the claim held. It doesn't. Take three entries: `a -> ..`,
+`b -> a/..`, then `b/payload`. Each name, read on its own, stays inside the folder. But on disk `b`
+goes through `a`, and `payload` lands above the extraction folder. The library checks names, while
+the filesystem follows links. Checked against `main`, diderot's own format had the same hole, in
+0.9.0 as released. So that fix went into its own pull request,
+[#94](https://github.com/sunix/diderot/pull/94), and its story is
 [part 18](18-a-link-through-a-link.md). Once #94 is merged, the Agent Skills format will go through
 the same extractor.
 
-The two other comments concern this pull request's own code, and both were right.
+The two other comments concern this pull request's own code, and both were right. They became
+fixes 3 and 4.
 
-**An image index stopped pulling.** #90 read the manifest first, and `getManifest` refuses an index,
-while the `pullArtifact` it replaced walks one. The test publishes a skill in diderot's format,
-wraps it in an index written by hand, and pulls the index:
+### Fix 3: an image index stopped pulling
 
-```java
-String manifestDigest = oras.push(skillDir, repository + ":manifest");
-String indexDigest = pushIndexByHand(repository, "1.0.0", manifestDigest);
+**The goal.** A skill published behind an *image index*, a list that points at one or more
+manifests, still pulls as it did with 0.9.0.
 
-Path content = oras.cachedPull(repository, indexDigest);
+**What I found.** #90 read the manifest first, to know whether it was an Agent Skills artifact. But
+the library's `getManifest` refuses an index, whereas `pullArtifact`, which #90's change bypassed,
+walks one. So an index that pulled fine before stopped pulling.
 
-assertEquals("---\nname: indexed\n---\n", Files.readString(content.resolve("SKILL.md")));
-```
-
-```console
-[ERROR]   OciRoundTripTest.pullsASkillPublishedBehindAnImageIndex:271 » Oras Expected manifest but got index. Probably a multi-platform image instead of artifact
-```
-
-`skillLayers` now looks at the descriptor's media type before reading any manifest, and sends an
-index to `pullArtifact` as before:
+**What changed.** `skillLayers` looks at the type of the reference before reading any manifest, and
+hands an index to `pullArtifact` as before:
 
 ```java
 String mediaType = registry.getDescriptor(ref).getMediaType();
@@ -631,17 +661,45 @@ if (Const.DEFAULT_INDEX_MEDIA_TYPE.equals(mediaType) || Const.DOCKER_INDEX_MEDIA
 }
 ```
 
-**A layer that isn't gzip.** `new GZIPInputStream(Files.newInputStream(blob))` throws from the
-constructor when the header is wrong, before the file stream is ever owned by the try, so the
-stream stays open. The message was the JDK's alone, `Not in GZIP format`, without the artifact. For
-an empty layer it was `null`, since `EOFException` has no message, and the CLI would have printed
-`error: null`:
+**The proof.** The test `pullsASkillPublishedBehindAnImageIndex` publishes a skill in diderot's
+format, wraps it in an index written by hand, and pulls the index:
 
-```console
-[ERROR]   OciRoundTripTest.aLayerThatIsNotGzipIsRefusedNamingTheArtifact:292 not-gzip: the message names the artifact: Not in GZIP format ==> expected: <true> but was: <false>
+```java
+@Test
+void pullsASkillPublishedBehindAnImageIndex() throws Exception {
+    // ... a skill with a SKILL.md
+    String manifestDigest = oras.push(skillDir, repository + ":manifest");
+    String indexDigest = pushIndexByHand(repository, "1.0.0", manifestDigest);
+
+    Path content = oras.cachedPull(repository, indexDigest);                                  // red before the fix
+
+    assertEquals("---\nname: indexed\n---\n", Files.readString(content.resolve("SKILL.md")));
+}
 ```
 
-Two resources in the try, and a reason when the exception has none:
+On the branch's code before the fix, the pull itself throws:
+
+```console
+[ERROR]   OciRoundTripTest.pullsASkillPublishedBehindAnImageIndex:271 » Oras Expected manifest but got index. Probably a multi-platform image instead of artifact
+```
+
+With the fix, the pull goes through and the skill's `SKILL.md` is there. The class run is under
+fix 4.
+
+**Today.** The same check sits at the top of #94's `skillLayers`.
+
+### Fix 4: a layer that isn't gzip
+
+**The goal.** A broken layer is refused with a message that names the artifact and says why, and
+the downloaded file isn't left open.
+
+**What I found.** `new GZIPInputStream(Files.newInputStream(blob))` throws from its constructor when
+the header is wrong. That happens before the try owns the file stream, so the stream stays open.
+The message was the JDK's alone, `Not in GZIP format`, without the artifact. For an empty layer it
+was `null`, since `EOFException` has no message, and the CLI would have printed `error: null`.
+
+**What changed.** Two resources in the try, so the file stream is closed even if the gzip one fails.
+And a reason is given when the exception has none:
 
 ```java
 try (InputStream raw = Files.newInputStream(blob); InputStream tar = new GZIPInputStream(raw)) {
@@ -654,15 +712,43 @@ try (InputStream raw = Files.newInputStream(blob); InputStream tar = new GZIPInp
 }
 ```
 
-Both red lines come from the `OrasClient` this branch had before the fix. With it:
+**The proof.** The test `aLayerThatIsNotGzipIsRefusedNamingTheArtifact` publishes two broken
+layers, plain text and an empty one, and checks the message for each:
+
+```java
+@Test
+void aLayerThatIsNotGzipIsRefusedNamingTheArtifact() throws Exception {
+    for (var layer : Map.of("not-gzip", "plain text".getBytes(StandardCharsets.UTF_8),
+            "empty", new byte[0]).entrySet()) {
+        pushAgentSkillsArtifact(repository, "1.0.0", layer.getValue());
+        ...
+        var e = assertThrows(IOException.class, () -> oras.cachedPull(repository, digest));
+
+        assertTrue(e.getMessage() != null && e.getMessage().contains(repository),            // red before the fix
+                layer.getKey() + ": the message names the artifact: " + e.getMessage());
+        assertTrue(!e.getMessage().endsWith("null"), layer.getKey() + ": and says why: " + e.getMessage());
+    }
+}
+```
+
+It checks the message, not the closed stream: that half of the fix rests on reading the code. Before the fix, the first assertion fails
+on the plain-text layer:
+
+```console
+[ERROR]   OciRoundTripTest.aLayerThatIsNotGzipIsRefusedNamingTheArtifact:292 not-gzip: the message names the artifact: Not in GZIP format ==> expected: <true> but was: <false>
+```
+
+With both fixes, both layers are refused with the artifact's name and a reason, and the whole
+class passed, now eleven tests:
 
 ```console
 $ ./mvnw test -Dtest=OciRoundTripTest
 [INFO] Tests run: 11, Failures: 0, Errors: 0, Skipped: 0
 ```
 
-`ArchiveUtils.untar` is still the one extracting here. It's the line #94 replaces once this branch
-merges `main` again.
+**Today.** #94's `extractLayer` has the same two-resource try and the same fallback reason. Back
+then, `ArchiveUtils.untar` was still the one extracting here. That was the line #94 would replace
+once this branch merged `main` again.
 
 ## One extractor for both formats
 
@@ -832,7 +918,7 @@ reading `OCI.pushLayer`, it deletes the compressed archive but not the intermedi
 before it, so that item stays open upstream, for push only. The same section's port mapping item
 predates #107. The registry tests now start `registry:2` through Testcontainers, which picks the
 port itself, so there is no `-p` left to argue about. Whether podman works with that is untested
-here. And the *Proof* section says the branch merged `main` rather than rebasing, to avoid
+here. And the end of my review's section says the branch merged `main` rather than rebasing, to avoid
 force-pushing someone else's branch. This time, Sun asked for the rebase. Valentin's branch allows
 maintainer edits, and the push went with a lease on the commit it replaced, `fb8d74c`, so it would
 have been refused if Valentin had pushed in between.
