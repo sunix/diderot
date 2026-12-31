@@ -244,6 +244,15 @@ With those lines removed from `skillLayers`, it fails on #88's own error:
 [ERROR]   OciRoundTripTest.pullsASkillPublishedInTheAgentSkillsFormat:175 » IO Skill 'my-skill': no SKILL.md in localhost:32795/skills/my-skill:1.0.0
 ```
 
+With them back, the same test gets through `update`, `install` and `status`. The skill is locked
+under the pushed digest, and the installed `SKILL.md` is the one that was published:
+
+```console
+$ ./mvnw test -Dtest='OciRoundTripTest#pullsASkillPublishedInTheAgentSkillsFormat'
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+```
+
 ### 2. A refusal that doesn't stick
 
 **The goal.** When an artifact holds no `SKILL.md`, diderot refuses it, and remembers nothing
@@ -284,6 +293,15 @@ The refusal still happens, but it leaves a cached copy behind:
 [ERROR]   OciRoundTripTest.updateRefusesAnArtifactWithoutSkillMd:135 an artifact refused for having no SKILL.md is not cached, or every later run would be served the same refusal ==> expected: <true> but was: <false>
 ```
 
+With the check back before the move, the artifact is still refused, and this time the cache holds
+nothing for it:
+
+```console
+$ ./mvnw test -Dtest='OciRoundTripTest#updateRefusesAnArtifactWithoutSkillMd'
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+```
+
 ### 3. Cleaning up after 0.9.0
 
 **The goal.** Anyone who tried a skill in this format with 0.9.0 already has the closed box in
@@ -321,11 +339,12 @@ folder and locks a fingerprint of the closed box instead of the skill:
 [ERROR]   OciRoundTripTest.pullsASkillPublishedInTheAgentSkillsFormat:177 the locked content is the published directory, not the tarball an older diderot cached ==> expected: <tree:376a69ab5a894caf6dfbb3c7459057fb3ebee74f> but was: <tree:282ef1e60cf1b8a287729110fa62be8b630f89ee>
 ```
 
-With all three changes back in place, both tests pass:
+With the clean-up back, the planted folder is deleted and the artifact pulled again. The locked
+fingerprint is the published directory's, `tree:376a…`, the one the red run expected:
 
 ```console
-$ ./mvnw test -Dtest='OciRoundTripTest#pullsASkillPublishedInTheAgentSkillsFormat+updateRefusesAnArtifactWithoutSkillMd'
-[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0
+$ ./mvnw test -Dtest='OciRoundTripTest#pullsASkillPublishedInTheAgentSkillsFormat'
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
 [INFO] BUILD SUCCESS
 ```
 
